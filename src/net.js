@@ -83,7 +83,7 @@ export class Net {
     const near = this.close(me, 520), moving = Math.abs(me.speed) > 1, gap = near ? moving || cars.length ? 100 : 400 : this.players.size ? moving ? 250 : 1000 : moving ? 800 : 5000; if (!force && now - this.next < gap) return false; this.next = now; this.beat++;
     const list = []; if (near) {
       const from = c => { let d = 1e9; for (const o of this.players.values()) d = Math.min(d, Math.hypot(o.x - c.x, o.z - c.z)); return d; };
-      for (const c of cars) { const d = from(c); if (d < NEAR) list.push([d, { ...c, id: c.id & 32767, w: c.w || 0, flags: (c.brake && F.brake) | (c.blink > 0 && F.left) | (c.blink < 0 && F.right) | (c.beacon && F.beacon) | (c.siren && F.siren) | (c.hazard && F.hazard) | (c.state === 'crash' && F.crash) | (c.beaten && F.beaten) | (c.wreck && F.wreck) | (c.hunting && F.hunting) | (c.post && F.post) }]); }
+      for (const c of cars) { const d = from(c); if (d < NEAR) list.push([d, { ...c, id: c.id & 32767, w: c.w || 0, flags: (c.brake && F.brake) | (c.blink > 0 && F.left) | (c.blink < 0 && F.right) | (c.beacon && F.beacon) | (c.siren && F.siren) | ((c.hazard || c.warn) && F.hazard) | (c.state === 'crash' && F.crash) | (c.beaten && F.beaten) | (c.wreck && F.wreck) | (c.hunting && F.hunting) | (c.post && F.post) }]); }
       parked.forEach((c, i) => { if (!c.moved || c.by || c.gone || c.state !== 'parked' || c.asleep && this.beat % 10) return; const d = from(c); if (d < NEAR) list.push([d, { ...c, id: i, w: c.w || 0, flags: F.parked | (c.asleep && F.asleep) | (c.wreck && F.wreck) }]); });
       list.sort((a, b) => a[0] - b[0]); list.length = Math.min(list.length, MOST);
     }

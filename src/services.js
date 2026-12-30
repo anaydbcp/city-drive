@@ -1,6 +1,6 @@
 // The city's dispatcher: accidents, fires, chases, breakdowns and the daily rounds.
 // Works on top of the traffic simulation and does no rendering, so it can be tested in node.
-import { KERB, conflicts, pointOn } from './traffic.js';
+import { KERB, conflicts, pointOn, vehicle } from './traffic.js';
 
 const near = (a, b) => Math.hypot(a.x - b.x, a.z - b.z);
 const STAY = { bins: 7.5, taxi: 6, parcel: 9, ice: 26 };
@@ -21,7 +21,7 @@ export class Services {
   pick(a) { return a[Math.floor(this.random() * a.length)]; }
 
   // ---- units
-  free(c) { return c.state === 'drive' && !c.job && !c.dest && !c.siren && !c.flee && !c.parked; }
+  free(c) { return c.state === 'drive' && !c.job && !c.dest && !c.siren && !c.flee && !c.parked && !(c.stall > 0); }
   /** Put a vehicle on the road out of sight, upstream of where it is needed. */
   upstream(type, to, from = 100, until = 280) {
     const p = this.player; for (let b = from; b <= until; b += 14) { const q = this.tr.along(to.link, to.s, b); if (q.link.junction || !this.tr.spawnable.includes(q.link)) continue; const c = this.tr.spawn(p, p ? 45 : 0, 1e9, this.visible, { type, link: q.link, s: Math.max(3, Math.min(q.link.len - 3, q.s)), tries: 1 }); if (c) return c; }
@@ -274,10 +274,10 @@ export class Services {
     return out;
   }
   post(places) {
-    const tr = this.tr, h = this.hunt, cars = []; for (const o of places) { const at = tr.laneAt(o.x, o.y, o.z, 12), c = at && { id: tr.uid++, ...this.blank(at.link, at.s) }; if (!c) return null; tr.cars.push(c); at.link.cars.push(c); this.enlist(c); tr.unleash(c); Object.assign(c, { x: o.x, y: o.y, z: o.z, yaw: o.yaw, v: 0, vx: 0, vz: 0, w: 0, aim: null, post: { x: o.x, z: o.z } }); cars.push(c); h.cars.push(c); }
+    const tr = this.tr, h = this.hunt, cars = []; for (const o of places) { const at = tr.laneAt(o.x, o.y, o.z, 12), c = at && Object.assign(this.blank(at.link, at.s), { id: tr.uid++ }); if (!c) return null; tr.cars.push(c); at.link.cars.push(c); this.enlist(c); tr.unleash(c); Object.assign(c, { x: o.x, y: o.y, z: o.z, yaw: o.yaw, v: 0, vx: 0, vz: 0, w: 0, aim: null, post: { x: o.x, z: o.z } }); cars.push(c); h.cars.push(c); }
     return cars;
   }
-  blank(link, s) { const type = this.kind.police, m = this.tr.models[type]; return { type, role: 'police', sf: 0, sb: 0, sideT: 0, yieldT: 0, stuck: 0, cool: 20, dest: null, path: null, parked: false, siren: false, flee: false, wreck: false, hazard: false, burn: 0, half: m.half, wide: m.wide, mass: m.mass, link, s, v: 0, x: 0, y: 0, z: 0, yaw: 0, pitch: 0, roll: 0, route: [], state: 'drive', brake: false, blink: 0, wait: 0, stopped: false, holds: new Set(), leaving: [], idle: 0, nerve: 1, vx: 0, vz: 0, w: 0, acc: 0 }; }
+  blank(link, s) { const type = this.kind.police, m = this.tr.models[type]; return vehicle({ type, role: 'police', half: m.half, wide: m.wide, mass: m.mass, link, s }); }
   /** Every spot from which a car could drive to a player who has stopped, spreading out from them, and the lanes this reaches: the way in to car parks, lawns and corners. */
   flood(p) {
     const tr = this.tr, G = 2.5, cells = new Map(), key = (x, z, y) => Math.round(x / G) * 40000 + Math.round(z / G) * 10 + Math.max(0, Math.round(y / 6)), f = { x: p.x, z: p.z, cells, key, doors: [] }; if (!tr.ground) return f;
