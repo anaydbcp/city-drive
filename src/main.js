@@ -1,0 +1,253 @@
+import * as THREE from 'three';
+import { loadModels, loadVariants } from './assets.js';
+import { MODEL_LIST, TRAFFIC_MODELS, FLEET, buildCity } from './city.js';
+import { CarPhysics, createCarModel, TOP_SPEED } from './car.js';
+import { Sky, createWater, createPipeline } from './world.js';
+import { U, Glow, skyAt } from './lighting.js';
+import { Traffic, pointOn } from './traffic.js';
+import { Services } from './services.js';
+import { Wanted } from './wanted.js';
+import { Bill } from './bill.js';
+import { Stats } from './stats.js';
+import { Mirror } from './mirror.js';
+import { Courier } from './courier.js';
+import { CourierView } from './courierview.js';
+import { Life, registerStreetModels } from './life.js';
+import { loadVehicles, TrafficView, SignalView, createLampView } from './trafficview.js';
+import { Skids, Particles, Shake } from './effects.js';
+import { Sound } from './audio.js';
+import { wx, wz, cellX, cellZ, T, RISE } from './network.js';
+import { Trains, Boats } from './trains.js';
+
+const canvas = document.getElementById('view'), CARS = 66;
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
+renderer.toneMapping = THREE.NeutralToneMapping; renderer.toneMappingExposure = 0.86;
+renderer.info.autoReset = false;
+
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(58, 1, 0.8, 1020);
+const [kinds] = await Promise.all([loadVehicles(TRAFFIC_MODELS), loadModels(MODEL_LIST), loadVariants([['industrial', 'variation-a'], ['industrial', 'variation-b'], ['industrial', 'variation-c'], ['roads', 'variation-a'], ['commercial', 'variation-a'], ['commercial', 'variation-b'], ['suburban', 'variation-a'], ['suburban', 'variation-b'], ['suburban', 'variation-c']])]);
+
+kinds.forEach((k, i) => Object.assign(k, { role: FLEET[i][1], weight: FLEET[i][2] })); registerStreetModels();
+const sky = new Sky(renderer, scene), waterTime = createWater(scene, -2.6);
+const city = buildCity(scene), props = city.buildProps();
+const car = new CarPhysics(city.ground, city.solid, wx(5), wz(21) + 0.15 * T, Math.PI / 2);
+const model = await createCarModel(); scene.add(model.root);
+const smoke = createSmoke(city.smoke), lampView = createLampView(scene, city.bulbs), signals = new SignalView(scene, city.signals);
+const skids = new Skids(scene), dust = new Particles(scene, city.ground), shake = new Shake(), sound = new Sound(), ownGlow = new Glow(scene, 8);
+const trains = new Trains(scene, city.lines), boats = new Boats(scene, city.boats.fleet, city.boats.level), trainGlow = new Glow(scene, 40);
+const composer = createPipeline(renderer, scene, camera), mirror = new Mirror(scene);
+
+// ---- traffic
+const frustum = new THREE.Frustum(), fm = new THREE.Matrix4(), ball = new THREE.Sphere(new THREE.Vector3(), 3);
+const visible = p => { const d = Math.hypot(p.x - car.x, p.z - car.z); if (d > 250) return false; ball.center.set(p.x, p.y + 1, p.z); return frustum.intersectsSphere(ball) || mirror.sees(ball); };
+const parked = city.parkedCars.map((p, i) => { const type = TRAFFIC_MODELS.indexOf(p.id), k = kinds[type]; return { id: 1e6 + i, type, role: 'parked', state: 'parked', half: k.half, wide: k.wide, mass: k.mass, x: p.x, y: p.y, z: p.z, yaw: p.yaw, home: [p.x, p.y, p.z, p.yaw], pitch: 0, roll: 0, v: 0, vx: 0, vy: 0, vz: 0, w: 0, sf: 0, sb: 0, still: 0, age: 0, acc: 0, burn: 0, moved: false, asleep: false, holds: new Set(), leaving: [] }; });
+const traffic = new Traffic(city.net, kinds, { parked, count: CARS, ground: city.ground, solid: city.solid, near: 70, far: 330 }), trafficView = new TrafficView(scene, kinds, 120);
+for (let i = 0; i < 400 && traffic.cars.length < CARS; i++) traffic.spawn(car, 26, 330);
+
+// ---- the life of the city
+const beside = (l, p = pointOn(l, l.len / 2)) => { const n = Math.hypot(p.dx, p.dz) || 1, k = Math.round(p.y / RISE); return city.zoneAt(k, cellX(p.x - p.dz / n * 12), cellZ(p.z + p.dx / n * 12)) || 'W'; }, zones = new Map();
+const services = new Services(traffic, { visible, sites: city.built, sight: (a, b) => { const dx = b.x - a.x, dz = b.z - a.z, n = Math.ceil(Math.hypot(dx, dz) / 2.5); for (let i = 1; i < n; i++) if (city.solid.hit(a.x + dx * i / n, a.z + dz * i / n, .15, Math.max(a.y, b.y) + 1.4, .4)) return false; return true; }, zone: l => { if (!zones.has(l)) zones.set(l, beside(l)); return zones.get(l); } });
+const life = new Life({ scene, city, traffic, services, props, dust, sound, sky, shake, trains }), forward = new THREE.Vector3();
+
+// ---- money, shown top right: damage takes it away, and the further below zero it goes the harder the police try. Being caught wipes the debt, along with the player's place in the city
+const wanted = new Wanted((amount, victim) => { services.debt = wanted.debt; if (amount > 0) services.offence(amount, victim); }), bill = new Bill(sound), tally = new Stats(); let bust = null;
+const special = props.onHit; props.onHit = p => { special(p); wanted.prop(p.id); };
+services.onCaught = () => { if (!bust) { bust = { t: 0, from: wanted.money, time: wanted.time, parcels: wanted.parcels, total: wanted.total, done: false }; wanted.frozen = true; shake.add(.5); } };
+/** Second-hand damage counts too: a car the player has just sent flying hits something else. */
+const chain = (c, o, hit) => { if (sim - (c.byPlayer ?? -99) < 5) { o.byPlayer = c.byPlayer; wanted.vehicle(TRAFFIC_MODELS[o.type], o.id, hit.power * .8, 1, o); } };
+const push = { c: null, t: 0, f: 0, l: 0, run: 0, end: -9 };   // the vehicle being shoved along, and where the two cars touch
+const blame = (c, hit, share) => { if (share > .15) { const s = Math.sin(car.yaw), k = Math.cos(car.yaw), dx = hit.x - car.x, dz = hit.z - car.z; if (push.c !== c || sim - push.end > .8) push.run = 0; push.end = sim; Object.assign(push, { c, t: .25, f: dx * s + dz * k, l: dx * k - dz * s }); if (c.hunting || c.beaten) return; c.byPlayer = sim; wanted.vehicle(TRAFFIC_MODELS[c.type], c.id, hit.power, share, c); } };   // hitting back at the police during a chase is free
+// ---- courier work: drive through a parcel's circle, then through the one where it is going, and the debt is wiped out
+const courier = new Courier(traffic, { clear: (x, z, y) => city.ceiling(x, z, y) - y }), courierView = new CourierView(scene, city, model, dust);
+courier.onPick = o => { sound.load(); courierView.hop(o.from, true); };
+courier.onDrop = o => { sound.unload(); wanted.settle(); courierView.hop(o.to, false); courierView.glitter(o.to); };
+function startOver() {
+  services.release(); push.t = 0; for (const i of services.incidents) i.closing = true; wanted.clear(); wanted.frozen = false; services.debt = 0; car.reset(); px = car.x; py = car.y; pz = car.z; pyaw = car.yaw;
+  for (const c of [...traffic.cars]) if (Math.hypot(c.x - car.x, c.z - car.z) < 34 && Math.abs(c.y - car.y) < 6) traffic.remove(c);
+  courier.reset(car); courierView.clear();
+  for (const c of parked) if (c.moved && c.state === 'parked') { [c.x, c.y, c.z, c.yaw] = c.home; Object.assign(c, { vx: 0, vz: 0, w: 0, v: 0, pitch: 0, roll: 0, moved: false, asleep: false, gone: false, byPlayer: undefined }); }
+}
+/** Fade to black, show how the run went, count everything down to nothing, start again. Returns true on the frame the car is moved. */
+function arrest(dt) {
+  if (!bust) { bill.show(wanted.money, wanted.t, dt); tally.show(wanted); return false; } bust.t += dt; const t = bust.t - .8, k = Math.max(0, Math.min(1, (t - 1.5) / 1.9)); let moved = false;
+  bill.fade(t < 3.8 ? Math.max(0, Math.min(1, t / .9)) : Math.max(0, 1 - (t - 3.8) / .9)); const left = (1 - k) ** 2.2; bill.count(Math.round(bust.from * left), k > 0 && k < 1); tally.show(k < 1 ? { time: bust.time * left, parcels: bust.parcels * left, total: bust.total * left } : wanted); if (t > 1.15 && !bust.done) { bust.done = moved = true; startOver(); } if (t > 4.7) { bust = null; bill.fade(0); } return moved;
+}
+
+// ---- input: WASD or arrow keys to drive, space for the mirror
+const KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'mirror' };
+const held = new Set(), on = d => !(bust && bust.t < 4.6) && [...held].some(k => KEYS[k] === d);   // no driving while under arrest
+addEventListener('keydown', e => { if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
+addEventListener('keyup', e => { held.delete(e.code); if (e.key === 'Meta') held.clear(); });
+addEventListener('blur', () => held.clear());
+document.addEventListener('visibilitychange', () => { if (document.hidden) held.clear(); sound.pause(document.hidden); });
+
+// ---- resolution adapts to keep the frame rate smooth
+let cap = 1.75, ratio = 1;
+function resize() {
+  const w = innerWidth, h = Math.max(1, innerHeight);
+  ratio = Math.min(devicePixelRatio || 1, cap, Math.max(1, Math.sqrt(3.4e6 / (w * h))));   // a pixel budget keeps large windows smooth
+  camera.aspect = w / h; camera.updateProjectionMatrix();
+  renderer.setPixelRatio(ratio); renderer.setSize(w, h, false); composer.setPixelRatio(ratio); composer.setSize(w, h);
+}
+addEventListener('resize', resize); resize();
+
+// ---- chase camera
+const cam = { yaw: car.yaw, dist: 9.5, y: car.y, fov: 58, blocked: 1, dip: 0 }, look = new THREE.Vector3();
+function chase(x, y, z, yaw, dt, snap) {
+  const v = Math.abs(car.speed) / TOP_SPEED, k = r => snap ? 1 : 1 - Math.exp(-r * dt);
+  let d = yaw + car.drift * .4 * Math.atan2(car.slip, Math.max(6, Math.abs(car.speed))) - cam.yaw;   // look a little towards where the car is really going
+  d -= Math.round(d / (2 * Math.PI)) * 2 * Math.PI; cam.yaw += d * k(4.6);
+  cam.y += (y - cam.y) * k(9); cam.dip *= Math.exp(-7 * dt);
+  cam.dist += (8.6 + v * 2.6 - cam.dist) * k(3);
+  cam.fov += (56 + v * v * 17 - cam.fov) * k(3);
+  const sx = -Math.sin(cam.yaw), sz = -Math.cos(cam.yaw), up = 3.7;
+  // Pull in when a wall is between the camera and the car
+  let clear = 1; for (let i = 2; i <= 10; i++) { const t = i / 10; if (city.solid.hit(x + sx * cam.dist * t, z + sz * cam.dist * t, 0.45, cam.y + 1 + up * t * .8, 0.4)) { clear = (i - 1.4) / 10; break; } }
+  cam.blocked += (clear - cam.blocked) * k(clear < cam.blocked ? 16 : 3);
+  const r = cam.dist * cam.blocked, h = up + (1 - cam.blocked) * 1.6;
+  camera.position.set(x + sx * r, cam.y + h - cam.dip, z + sz * r);
+  const roof = Math.min(city.ceiling(x, z, y + 1.5), city.ceiling(camera.position.x, camera.position.z, y + 1.5)) - .7, floor = city.ground(camera.position.x, camera.position.z, camera.position.y + .6).y + 1.1;
+  camera.position.y = Math.max(floor, Math.min(roof, camera.position.y));
+  look.set(x - sx * 6, cam.y + 1.5 - cam.dip * .5, z - sz * 6); camera.lookAt(look); shake.apply(camera);
+  if (Math.abs(camera.fov - cam.fov) > .01) { camera.fov = cam.fov; camera.updateProjectionMatrix(); }
+  sky.aim(x - sx * 80, z - sz * 80);
+}
+
+function createSmoke(sources) {
+  const N = 14, n = sources.length * N, g = new THREE.BufferGeometry(), src = new Float32Array(n * 4), ph = new Float32Array(n), pos = new Float32Array(n * 3);
+  sources.forEach((s, i) => { for (let j = 0; j < N; j++) { src.set(s, (i * N + j) * 4); ph[i * N + j] = j / N + (i * .37) % 1; } });
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('src', new THREE.BufferAttribute(src, 4)); g.setAttribute('ph', new THREE.BufferAttribute(ph, 1));
+  const m = new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: { t: { value: 0 }, h: { value: 1 }, fogC: { value: scene.fog.color }, amb: U.uAmb },
+    vertexShader: `attribute vec4 src;attribute float ph;uniform float t,h;varying float a,f;varying vec2 r;
+      void main(){float k=fract(ph+t*.055),s=src.w;vec3 p=src.xyz+vec3(k*k*15.+sin(ph*40.+t*.4)*k*1.2,k*19.,k*k*6.)*(.55+.45*s);
+      vec4 v=viewMatrix*vec4(p,1.);gl_Position=projectionMatrix*v;gl_PointSize=(1.2+k*7.)*s*projectionMatrix[1][1]*h/-v.z;
+      a=smoothstep(0.,.08,k)*pow(1.-k,1.4)*.62*smoothstep(8.,26.,-v.z);f=smoothstep(170.,980.,-v.z);r=vec2(cos(ph*99.),sin(ph*99.));}`,
+    fragmentShader: `varying float a,f;varying vec2 r;uniform vec3 fogC,amb;void main(){vec2 p=gl_PointCoord*2.-1.;float d=dot(p,p);if(d>1.)discard;
+      float l=.5+.5*dot(p,normalize(vec2(-.7,-.7)));vec3 c=mix(vec3(.62,.66,.78),vec3(1.,.97,.93),l)*amb;gl_FragColor=vec4(mix(c,fogC,f),a*pow(1.-d,.8));}`,
+  });
+  const pts = new THREE.Points(g, m); pts.frustumCulled = false; pts.renderOrder = 5; scene.add(pts);
+  return t => { m.uniforms.t.value = t; m.uniforms.h.value = renderer.domElement.height / 2; };
+}
+
+// ---- contact, tyres and everything they kick up
+const stats = { crashes: 0, worst: 0, horns: 0 }, eye = { x: 0, y: 0, z: 0, yaw: 0 };
+function impact(x, y, z, vx, vz, power, metal) {
+  if (power < 2.2) return; const k = Math.min(1, power / 26);
+  shake.add(.16 + k * .75); dust.sparks(x, y, z, vx, vz, Math.round(6 + k * 60)); if (k > .15) dust.debris(x, y, z, vx, vz, Math.round(k * 34)); if (k > .15) for (let i = 0; i < 3 + k * 7; i++) dust.smoke(x, y - .5, z, vx * .5, vz * .5, .9, [.62, .62, .66]);
+  sound.crash(x, z, eye, power, metal);
+}
+const WHEELS = [[1.02, .82], [1.02, -.82], [-1.02, .82], [-1.02, -.82]]; let puffT = 0;
+function tyres(dt) {
+  const s = Math.sin(car.yaw), c = Math.cos(car.yaw), v = Math.abs(car.speed), grip = !car.airborne, soft = car.kind === 'grass';
+  const slide = Math.max(0, Math.abs(car.slip) - 3.3) / 5, stop = car.braking && v > 6 ? .75 : 0, spin = on('up') && car.speed > .3 && car.speed < 8 ? .7 * (1 - car.speed / 9) : 0; car.squeal = grip && !soft ? Math.min(1, Math.max(slide * 1.3, stop * .8, spin)) : 0;
+  WHEELS.forEach(([f, l], i) => { const k = grip ? Math.min(1, Math.max(slide, stop, i > 1 ? spin : 0)) : 0, x = car.x + s * f + c * l, z = car.z + c * f - s * l; skids.mark('p' + i, x, k > .06 ? city.ground(x, z, car.y + 1.6).y : car.y, z, soft && v > 5 ? .35 : k, time); });
+  puffT += dt; if (puffT > .028) { puffT = 0; for (const [f, l] of WHEELS.slice(2)) { const x = car.x + s * f + c * l, z = car.z + c * f - s * l; if (car.squeal > .22 && Math.random() < car.squeal + .2) dust.smoke(x, car.y, z, car.vx, car.vz, car.squeal * 1.1); if (grip && soft && v > 6) dust.smoke(x, car.y, z, car.vx, car.vz, Math.min(1, v / 22), [.72, .66, .48]); } }
+  for (const t of traffic.cars) {   // everyone else's tyres
+    if (Math.hypot(t.x - car.x, t.z - car.z) > 130) continue; const ts = Math.sin(t.yaw), tc = Math.cos(t.yaw), k = t.state === 'crash' ? Math.min(1, t.v / 7) : t.state === 'hound' ? Math.max(0, Math.min(1, (t.slip - 3) / 5)) : t.dodge?.on && t.v > 4 && (t.dodge.acc < 0 || Math.abs(t.sideT - t.sf) > .4) ? .75 : t.acc < -8.5 && t.v > 5 ? .6 : 0;
+    WHEELS.forEach(([f, l], i) => { const id = t.id * 8 + i; if (k > .1 || skids.last.has(id)) { const x = t.x + ts * f * 1.1 + tc * l, z = t.z + tc * f * 1.1 - ts * l; skids.mark(id, x, t.y, z, k > .1 ? k : 0, time); } });
+    if (t.state === 'crash' && t.v > 4 && Math.random() < dt * 24) dust.smoke(t.x - ts * 1.4, t.y, t.z - tc * 1.4, t.vx, t.vz, .8);
+  }
+}
+
+// ---- main loop: fixed-step physics, interpolated rendering
+const STEP = 1 / 120; let acc = 0, time = 0, sim = 0, last = performance.now(), frames = 0, slow = 0;
+let px = car.x, py = car.y, pz = car.z, pyaw = car.yaw, odd = false;
+function simulate() {
+  px = car.x; py = car.y; pz = car.z; pyaw = car.yaw; sim += STEP; wanted.tick(STEP, Math.abs(car.speed) > 1); eye.x = car.x; eye.y = car.y; eye.z = car.z; eye.yaw = cam.yaw;
+  const before = car.impact, bx = car.vx, bz = car.vz, knocked = props.hits || 0;
+  car.step(STEP, on('up') - on('down'), on('left') - on('right')); props.step(car, STEP);
+  if ((props.hits || 0) > knocked) { sound.knock(car.x, car.z, eye, Math.abs(car.speed)); shake.add(.05); }
+  if (car.impact > before + 2.2) { wanted.building(car.impact); const p = car.impact, dx = bx - car.vx, dz = bz - car.vz, d = Math.hypot(dx, dz) || 1; impact(car.x + dx / d * 1.3, car.y + .7, car.z + dz / d * 1.3, car.vx, car.vz, p, false); }
+  if (push.t > 0) {   // shoving a vehicle along: sparks, tyre smoke and bits flying off for as long as it lasts
+    push.t -= STEP; const c = push.c, v = Math.hypot(c.vx, c.vz), s = Math.sin(car.yaw), k = Math.cos(car.yaw), same = (c.vx * car.vx + c.vz * car.vz) / (v * Math.hypot(car.vx, car.vz) || 1);
+    if (v > 2.5 && same > .5) {
+      if (!c.hunting && !c.beaten) { wanted.drag(TRAFFIC_MODELS[c.type], v * STEP, c); c.byPlayer = sim; } const x = car.x + s * push.f + k * push.l, z = car.z + k * push.f - s * push.l, m = Math.min(1, v / 22), r = Math.random; push.run += v * STEP; const heat = Math.min(1, push.run / 70);   // the further it goes, the wilder it gets
+      shake.add(.0035 * (.4 + m)); sound.scrape(x, z, eye, v);
+      if (r() < .35 + m * .5 + heat * .15) dust.sparks(x + k * (r() - .5) * 1.8, car.y + .25 + r() * .6, z - s * (r() - .5) * 1.8, c.vx * .9, c.vz * .9, 2 + (r() * (5 * m + 5 * heat) | 0));
+      const S = Math.sin(c.yaw), C = Math.cos(c.yaw); if (r() < .25 + m * .3) { const a = r() < .5 ? 1.1 : -1.1, b = r() < .5 ? .85 : -.85, wx = c.x + S * a + C * b, wz = c.z + C * a - S * b; dust.smoke(wx, c.y, wz, c.vx, c.vz, .9 + m * .5 + heat * .4, [.8 - heat * .45, .8 - heat * .46, .84 - heat * .48]); if (r() < .5) dust.sparks(wx, c.y + .12, wz, c.vx * .6, c.vz * .6, 2 + (m * 4 | 0)); }
+      if (heat > .35 && r() < heat * .4) dust.flame(x + (r() - .5) * 1.2, car.y + .5, z + (r() - .5) * 1.2, c.vx, c.vz, heat);
+      if (r() < .05 + m * .09 + heat * .06) dust.debris(x, car.y + .7, z, c.vx * 1.1, c.vz * 1.1, 2);
+    }
+  }
+  if (car.rub > 0) {   // grinding along a wall
+    const nx = car.rubX, nz = car.rubZ, along = Math.abs(car.vx * nz - car.vz * nx); if (along > 2) { wanted.scrape(along * STEP); shake.add(.0012 * Math.min(20, along)); sound.scrape(car.x, car.z, eye, along); if (Math.random() < along * .03) dust.sparks(car.x - nx * 1.1 + car.vx * .02, car.y + .5, car.z - nz * 1.1 + car.vz * .02, car.vx * .5, car.vz * .5, 3); if (Math.random() < along * .006) dust.smoke(car.x - nx * 1.1, car.y + .3, car.z - nz * 1.1, car.vx, car.vz, .7, [.7, .69, .68]); }
+  }
+  if (car.landing) { const k = Math.min(1, car.landing / 22); if (car.landing > 3) { shake.add(k * .8); cam.dip = k * 1.1; sound.thud(k); for (let i = 0; i < 12 * k; i++) dust.smoke(car.x, car.y, car.z, car.vx + (Math.random() - .5) * 26, car.vz + (Math.random() - .5) * 26, .8); if (k > .4) dust.sparks(car.x, car.y + .1, car.z, car.vx, car.vz, 16); } car.landing = 0; }
+  if (odd = !odd) { traffic.step(STEP * 2, car, visible); services.goal = courier.job?.to; services.step(STEP * 2, car); life.step(STEP * 2, car, eye); manners(); if (!bust) courier.step(STEP * 2, car); }
+  // car against car
+  const cars = traffic.cars;
+  for (const c of traffic.parked) {   // parked cars get shoved, spun and dented like any other
+    if (c.gone || c.state !== 'parked') continue;
+    if (Math.abs(c.x - car.x) < 6 && Math.abs(c.z - car.z) < 6) { const share = Wanted.share(car, c), hit = car.meet(c, Traffic.collide); if (hit) { c.moved = true; c.asleep = false; blame(c, hit, share); if (hit.power > 2.2) stats.crashes++; impact(hit.x, hit.y, hit.z, (car.vx + c.vx) / 2, (car.vz + c.vz) / 2, hit.power * 1.1, true); if (hit.power > 11) services.accident(c, hit.power); } }
+    if (!c.moved || c.asleep) continue;
+    for (const o of traffic.parked) if (o !== c && !o.gone && Math.abs(c.x - o.x) < 6 && Math.abs(c.z - o.z) < 6) { const hit = Traffic.collide(c, o); if (hit) { chain(c, o, hit); o.moved = true; o.asleep = false; if (hit.power > 3) impact(hit.x, hit.y, hit.z, o.vx, o.vz, hit.power * .7, true); } }
+    for (const o of cars) if (o.state !== 'tow' && Math.abs(c.x - o.x) < 6 && Math.abs(c.z - o.z) < 6 && c.v > .5) { const hit = Traffic.collide(c, o); if (hit) { chain(c, o, hit); traffic.crash(o); if (hit.power > 3) impact(hit.x, hit.y, hit.z, o.vx, o.vz, hit.power * .7, true); } }
+  }
+  for (const c of cars) if (c.state === 'hound') for (const list of [cars, traffic.parked]) for (const o of list) if (o !== c && !o.gone && o.state !== 'tow' && Math.abs(c.x - o.x) < 6 && Math.abs(c.z - o.z) < 6) {   // officers push through whatever is in the way
+    const hit = Traffic.collide(c, o); if (!hit) continue; if (list === cars) traffic.crash(o); else { o.moved = true; o.asleep = false; } if (hit.power > 3) impact(hit.x, hit.y, hit.z, o.vx, o.vz, hit.power * .7, true);
+  }
+  for (const c of cars) if (c.state === 'drive' && !c.parked && c.v > 2) for (const o of cars) if (o !== c && (o.state === 'drive' || o.state === 'crash') && (c.siren || !o.siren) && Math.abs(c.y - o.y) < 2 && Math.abs(c.x - o.x) < 6 && Math.abs(c.z - o.z) < 6) { const a = { ...c }, b = { ...o }, hit = Traffic.collide(a, b); if (hit && hit.depth > .3) { traffic.crash(o); Traffic.collide(c, o); c.v = Math.hypot(c.vx, c.vz); impact(hit.x, hit.y, hit.z, c.vx, c.vz, Math.min(9, hit.power + 3), true); } }   // anyone who squeezes too close leaves a scrape
+  for (const c of cars) {
+    if (Math.abs(c.x - car.x) < 6 && Math.abs(c.z - car.z) < 6) { const share = Wanted.share(car, c), mass = c.mass; if (c.post || c.flung > sim) c.mass = .22; const hit = car.meet(c, Traffic.collide); c.mass = mass; if (hit) { if (c.post && hit.power > 2.5) { c.flung = sim + 4; const S = Math.sin(car.yaw), K = Math.cos(car.yaw), side = (c.x - car.x) * K - (c.z - car.z) * S > 0 ? 1 : -1, k = 4 + Math.abs(car.speed) * .22; c.vx += K * side * k; c.vz -= S * side * k; c.w += side * 2.5; } const tow = c.state === 'tow'; traffic.crash(tow ? c.tow.truck : c); blame(c, hit, share); if (c.hunting) { c.v = Math.hypot(c.vx, c.vz); services.rammed(c, hit.power, share, STEP); } if (hit.power > 8.5 && !tow) { if (!c.siren && !c.beaten) services.accident(c, hit.power); } if (hit.power > 2.2) { stats.crashes++; stats.worst = Math.max(stats.worst, hit.power); } impact(hit.x, hit.y, hit.z, (car.vx + c.vx) / 2, (car.vz + c.vz) / 2, hit.power * 1.1, true); } }
+    if (c.state !== 'crash') continue;
+    for (const o of traffic.parked) if (!o.gone && o.state === 'parked' && c.v > .5 && Math.abs(c.x - o.x) < 6 && Math.abs(c.z - o.z) < 6) { const hit = Traffic.collide(c, o); if (hit) { chain(c, o, hit); o.moved = true; o.asleep = false; if (hit.power > 3) impact(hit.x, hit.y, hit.z, o.vx, o.vz, hit.power * .7, true); } }
+    for (const o of cars) if (o !== c && o.state !== 'tow' && Math.abs(c.x - o.x) < 6 && Math.abs(c.z - o.z) < 6) { const hit = Traffic.collide(c, o); if (hit) { chain(c, o, hit); traffic.crash(o); if (hit.power > 3) impact(hit.x, hit.y, hit.z, o.vx, o.vz, hit.power * .7, true); } }
+  }
+  for (const e of traffic.events.splice(0)) if (e.type === 'screech') sound.brakes(e.car.x, e.car.z, eye); else if (e.type === 'horn') { stats.horns++; sound.horn(e.car.x, e.car.z, eye, e.car.type); } else if (Math.hypot(e.x - car.x, e.z - car.z) < 90) { dust.sparks(e.x, e.y, e.z, e.car.vx, e.car.vz, Math.round(e.power * 1.2)); sound.crash(e.x, e.z, eye, e.power * .7, true); }
+}
+// Drivers who are nearly hit lean on the horn
+const honked = new Map();
+function manners() {
+  for (const c of traffic.cars) { if (c.state !== 'drive' || Math.abs(c.y - car.y) > 2) continue; const dx = c.x - car.x, dz = c.z - car.z; if (dx * dx + dz * dz < 30 && Math.hypot(c.vx - car.vx, c.vz - car.vz) > 17 && !(honked.get(c.id) > sim)) { honked.set(c.id, sim + 6); traffic.events.push({ type: 'horn', car: c }); } } if (honked.size > 200) honked.clear();
+}
+const head = new THREE.Vector3(), tmp = new THREE.Vector3(); let headI = 0;
+const glows = () => [ownGlow, trainGlow, life.glow, trafficView.glow, signals.glow, ...lampView.glows], sprites = () => [...glows(), dust].map(g => g.m?.uniforms.h).filter(Boolean);
+function draw(dt, snap) {
+  if (arrest(dt)) { acc = 0; snap = true; }
+  time += dt; const a = acc / STEP, x = px + (car.x - px) * a, y = py + (car.y - py) * a, z = pz + (car.z - pz) * a, yaw = pyaw + (car.yaw - pyaw) * a, v = Math.abs(car.speed);
+  if (dt) sky.update(dt); shake.rumble = car.airborne ? 0 : Math.max(0, (v - 30) / 16) * .012 + (car.kind === 'grass' ? Math.min(.05, v * .003) : 0); shake.update(dt);
+  model.update(car, x, y, z, yaw, dt); chase(x, y, z, yaw, dt, snap);
+  // headlights come on at dusk and in tunnels
+  const cover = skyAt(x, y, z), want = Math.max(sky.night, cover < .28 ? 1 : 0); headI += (want - headI) * (snap ? 1 : 1 - Math.exp(-5 * dt)); model.root.updateMatrixWorld();
+  U.uHeadP.value.copy(head.set(0, .95, 1.72).applyMatrix4(model.root.matrixWorld)); U.uHeadD.value.copy(tmp.set(0, .95 - .11, 2.72).applyMatrix4(model.root.matrixWorld)).sub(head).normalize(); U.uHeadR.value.set(.62, .95, 1.72).applyMatrix4(model.root.matrixWorld).sub(head); U.uHeadI.value = headI * 3;
+  ownGlow.begin();
+  for (const q of [-.54, .54]) { tmp.set(q, .8, -1.98).applyMatrix4(model.root.matrixWorld); const k = car.braking ? 1.9 : .7 * headI; if (k > .03) ownGlow.add(tmp.x, tmp.y, tmp.z, k, k * .06, k * .03, car.braking ? 1.6 : 1); } ownGlow.end();
+  if (dt) tyres(dt); const hh = renderer.domElement.height / 2; dust.step(dt, hh); skids.m.uniforms.t.value = time;
+  fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse.copy(camera.matrixWorld).invert()); frustum.setFromProjectionMatrix(fm);
+  mirror.aim(on('mirror'), model.root, dt); everyone(dt); courierView.update(courier, car, dt, camera.position);
+  signals.update(traffic.time, camera.position, sky.night); lampView.update(sky.night, time);
+  for (const g of glows()) { g.m.uniforms.h.value = hh; g.m.uniforms.fog.value.set(170, 900); }
+  sound.update({ speed: car.speed, throttle: on('up') ? 1 : 0, slip: car.squeal || 0, air: car.airborne, grass: car.kind === 'grass', tunnel: Math.max(0, .5 - cover) * 2 }, traffic.cars, eye);
+  trains.step(dt); trainGlow.begin(); trains.update(trainGlow, sky.night); trainGlow.end(); boats.update(time);
+  waterTime.value = time; smoke(time); for (const [m, s] of city.mills) m.rotation.x = time * s;
+  render(dt);
+}
+/** Moving traffic, plus whatever is parked nearby and in view. */
+function everyone(dt) { camera.getWorldDirection(forward); const p = camera.position; trafficView.update([...traffic.cars, ...parked.filter(c => !c.gone && (c.x - p.x) ** 2 + (c.z - p.z) ** 2 < 260 ** 2 && (mirror.k > 0 || (c.x - p.x) * forward.x + (c.z - p.z) * forward.z > -24))], time, dt, p, sky.night); }
+function render(dt) { city.cull(camera.position); composer.bloom.strength = .16 + .16 * sky.night; composer.bloom.threshold = 1.05 - .15 * sky.night; renderer.info.reset(); composer.render(dt); if (mirror.k) mirror.render(renderer, tally.box.offsetLeft + tally.box.offsetWidth, sprites()); }
+let paused = false;
+function frame(now) {
+  requestAnimationFrame(frame); if (paused) { last = now; return; }
+  const real = (now - last) / 1000, dt = Math.min(0.1, real); last = now;
+  acc += dt; while (acc >= STEP) { simulate(); acc -= STEP; }
+  draw(dt);
+  if (++frames > 90 && !document.hidden && real < .25) {
+    slow = slow * .985 + (real > 1 / 48 ? .015 : 0);
+    if (slow > .22 && ratio > 1) { cap = Math.max(1, ratio - .25); slow = 0; frames = 0; resize(); }
+  }
+}
+draw(0, true); canvas.classList.add('ready'); requestAnimationFrame(frame);
+
+if (import.meta.env.DEV) window.__drive = {
+  services, wanted, bill, tally, mirror, courier, courierView, get bust() { return bust; }, life, parked, trains, boats, car, city, props, composer, camera, renderer, scene, held, THREE, cam, sky, traffic, dust, skids, shake, sound, stats, trafficView, signals, U,
+  pause(v) { paused = v; }, get ratio() { return ratio; }, get time() { return time; },
+  /** Advance deterministically without waiting for real time. */
+  run(sec, keys = []) { held.clear(); keys.forEach(k => held.add(k)); for (let i = 0; i < Math.round(sec * 120); i++) simulate(); held.clear(); },
+  shot() { acc = 0; px = car.x; py = car.y; pz = car.z; pyaw = car.yaw; draw(1 / 60, true); },
+  /** Advance with rendering-side effects, one 60 Hz frame at a time. */
+  play(sec, keys = []) { held.clear(); keys.forEach(k => held.add(k)); for (let i = 0; i < Math.round(sec * 60); i++) { simulate(); simulate(); acc = 0; draw(1 / 60, false); } held.clear(); },
+  hour(a) { sky.angle = a * Math.PI; sky.apply(); },
+  view(p, t, fov = 50) { model.root.position.set(car.x, car.y, car.z); camera.position.set(...p); camera.lookAt(...t); camera.fov = fov; camera.updateProjectionMatrix(); camera.updateMatrixWorld(); sky.aim(t[0], t[2]); everyone(0); signals.update(traffic.time, camera.position, sky.night); lampView.update(sky.night, time); render(0); camera.fov = cam.fov; },
+};
