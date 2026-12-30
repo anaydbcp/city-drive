@@ -4,7 +4,7 @@ import { models, material } from './assets.js';
 import { lit } from './lighting.js';
 import { PAD } from './courier.js';
 
-const PICK = new THREE.Color(1, .62, .06), DROP = new THREE.Color(.1, .95, .42), MARKS = 26, ROOF = [0, .93, -.08], CRATE = .74;
+const PICK = new THREE.Color(1, .62, .06), DROP = new THREE.Color(.1, .95, .42), RACE = new THREE.Color(1.7, .07, .05), MARKS = 26, ROOF = [0, .93, -.08], CRATE = .74;
 const smooth = (a, b, x) => { const t = Math.max(0, Math.min(1, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
 const glass = (uniforms, vertexShader, fragmentShader, extra = {}) => new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms, vertexShader, fragmentShader, ...extra });
 
@@ -26,9 +26,9 @@ class Marker {
   }
   show(k) { this.root.visible = k > .01; }
   update(site, kind, open, k, t, inside, eye) {
-    this.show(k); if (k <= .01) return; const g = this.root, u = this.u, drop = kind === 'drop'; g.position.set(site.x, site.y, site.z); g.rotation.y = site.yaw; u.t.value = t; u.a.value = k; u.near.value += ((inside ? 1 : 0) - u.near.value) * .15; u.col.value.copy(drop ? DROP : PICK);
+    this.show(k); if (k <= .01) return; const g = this.root, u = this.u, drop = kind === 'drop'; g.position.set(site.x, site.y, site.z); g.rotation.y = site.yaw; u.t.value = t; u.a.value = k; u.near.value += ((inside ? 1 : 0) - u.near.value) * .15; u.col.value.copy(kind === 'race' ? RACE : drop ? DROP : PICK);
     const d = Math.hypot(site.x - eye.x, site.y - eye.y, site.z - eye.z), far = smooth(30, 260, d);
-    const m = drop ? this.ghost : this.crate; this.crate.visible = open && !drop; this.ghost.visible = open && drop; m.position.set(0, 3.7 + Math.sin(t * 2.4) * .22, 0); m.rotation.y = t * 1.5; m.scale.setScalar(1.9 * (.4 + .6 * k) * (1 + far * .8));
+    const m = drop ? this.ghost : this.crate; this.crate.visible = open && kind === 'pick'; this.ghost.visible = open && drop; m.position.set(0, 3.7 + Math.sin(t * 2.4) * .22, 0); m.rotation.y = t * 1.5; m.scale.setScalar(1.9 * (.4 + .6 * k) * (1 + far * .8));
   }
 }
 
@@ -53,12 +53,12 @@ export class CourierView {
   clear() { this.fly = null; this.roof.visible = this.loose.visible = false; for (const s of this.slots) s.k = 0; }
   glitter(site) { const r = Math.random; for (let i = 0; i < 46; i++) { const a = r() * 6.28, d = .4 + r() * 2.4, gold = r() < .5; this.dust.add({ x: site.x + Math.cos(a) * d, y: site.y + .3 + r() * 1.2, z: site.z + Math.sin(a) * d, vx: Math.cos(a) * 1.4, vy: 3 + r() * 5, vz: Math.sin(a) * 1.4, g: 5, drag: 1.2, size: .12 + r() * .14, r: gold ? 3 : .5, gr: gold ? 1.9 : 3, b: gold ? .3 : 1.2, a: 1, glow: 1, life: .8 + r() * .9 }); } }
   update(work, me, dt, eye) {
-    const t = this.t += dt, open = work.job ? [{ site: work.job.to, kind: 'drop' }] : work.offers.map(o => [Math.hypot(o.from.x - eye.x, (o.from.y - eye.y) * 2, o.from.z - eye.z), o.from]).filter(o => o[0] < 420).sort((a, b) => a[0] - b[0]).slice(0, this.slots.length).map(o => ({ site: o[1], kind: 'pick' }));   // the city is full of parcels: show the nearest
+    const t = this.t += dt, open = work.course ? [{ site: work.course, kind: 'race' }] : work.job ? [{ site: work.job.to, kind: 'drop' }] : work.offers.map(o => [Math.hypot(o.from.x - eye.x, (o.from.y - eye.y) * 2, o.from.z - eye.z), o.from]).filter(o => o[0] < 420).sort((a, b) => a[0] - b[0]).slice(0, this.slots.length).map(o => ({ site: o[1], kind: 'pick' }));   // the city is full of parcels: show the nearest
     // Each marker keeps its place until it has faded out
-    for (const s of this.slots) { const o = open.find(o => o.site === s.site); s.want = o ? 1 : 0; if (s.k <= .01 && !o) s.site = null; } for (const o of open) if (!this.slots.some(s => s.site === o.site)) { const s = this.slots.find(s => !s.site); if (s) { Object.assign(s, { ...o, k: 0, want: 1 }); } }
+    for (const s of this.slots) { const o = open.find(o => o.site === s.site && o.kind === s.kind); s.want = o ? 1 : 0; if (s.k <= .01 && !o) s.site = null; } for (const o of open) if (!this.slots.some(s => s.site === o.site && s.kind === o.kind)) { const s = this.slots.find(s => !s.site); if (s) { Object.assign(s, { ...o, k: 0, want: 1 }); } }
     this.slots.forEach((s, i) => { const m = this.markers[i]; if (!s.site) { m.show(0); return; } s.k += (s.want - s.k) * (1 - Math.exp(-(s.want ? 5 : 9) * dt)); m.update(s.site, s.kind, !!s.want, s.k, t, work.inside === s.site, eye); });
     const T = work.trail; let n = 0; if (T) {
-      this.u.col.value.lerp(work.job ? DROP : PICK, Math.min(1, dt * 8)); const p0 = T.pts[T.at], here = p0.left - ((me.x - p0.x) * p0.ux + (me.z - p0.z) * p0.uz); this.shown = T.site === this.was ? Math.min(1, (this.shown || 0) + dt * 3) : 0; this.was = T.site;
+      this.u.col.value.lerp(work.course ? RACE : work.job ? DROP : PICK, Math.min(1, dt * 8)); const p0 = T.pts[T.at], here = p0.left - ((me.x - p0.x) * p0.ux + (me.z - p0.z) * p0.uz); this.shown = T.site === this.was ? Math.min(1, (this.shown || 0) + dt * 3) : 0; this.was = T.site;
       for (let i = T.at; i < T.pts.length && n < MARKS; i++) { const p = T.pts[i], d = here - p.left; if (d < 5 || p.left < PAD + 1.5) continue; if (d > 92) break; const q = T.pts[Math.min(T.pts.length - 1, i + 1)], o = T.pts[Math.max(0, i - 1)], run = o.left - q.left || 1, k = smooth(5, 11, d) * (1 - smooth(58, 92, d)) * this.shown; this.where.setXYZW(n, p.x, this.level(p), p.z, k * .92); this.way.setXYZW(n, p.ux, p.uz, (this.level(q) - this.level(o)) / run, p.left); n++; }
     }
     this.marks.geometry.instanceCount = n; this.marks.visible = n > 0; this.u.t.value = t; if (n) this.where.needsUpdate = this.way.needsUpdate = true;
@@ -67,5 +67,6 @@ export class CourierView {
       L.position.set(bay[0] + (roof.x - bay[0]) * e, bay[1] + (roof.y - bay[1]) * e + Math.sin(Math.PI * k) * (f.up ? .5 : 1.7), bay[2] + (roof.z - bay[2]) * e); L.rotation.y = this.car.root.rotation.y + (1 - e) * 3.14; L.scale.setScalar(f.up ? 1.9 + (z - 1.9) * k : z * (1 - smooth(3.4, 4.2, f.t)));
       if (f.up && k === 1) { this.fly = null; L.visible = false; this.roof.visible = true; } if (!f.up && f.t > 4.2) { this.fly = null; L.visible = false; }
     }
+    if (work.course) { this.fly = null; this.loose.visible = this.roof.visible = false; this.away = true; } else if (this.away) { this.away = false; this.roof.visible = !!work.job; }   // no parcels to be seen during a race
   }
 }

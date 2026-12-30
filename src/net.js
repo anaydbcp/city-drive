@@ -53,7 +53,7 @@ export class Net {
   follow(g, q, fresh) { g.to = { x: q.x, y: q.y, z: q.z, yaw: q.yaw, vx: q.vx, vz: q.vz, w: q.w, pitch: q.pitch, roll: q.roll || 0 }; g.heard = this.t || 0; if (fresh || Math.hypot(q.x - g.x, q.z - g.z) > 14 || Math.abs(q.y - g.y) > 5) Object.assign(g, g.to); }
   seen(id, { p, cars }) {
     let o = this.players.get(id); const fresh = !o; if (fresh) this.players.set(id, o = { id, player: true, half: 2, wide: .95, mass: 1.25, drift: 0, role: 'player', state: 'player', type: 0, get speed() { return this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw); } });
-    this.follow(o, p, fresh); Object.assign(o, { braking: !!(p.flags & M.brake), airborne: !!(p.flags & M.air), parcel: !!(p.flags & M.parcel), grass: !!(p.flags & M.grass), steer: p.steer, slip: p.slip, squeal: p.squeal, yawRate: p.w, drift: Math.min(1, Math.abs(p.slip) / 6) });
+    this.follow(o, p, fresh); Object.assign(o, { braking: !!(p.flags & M.brake), airborne: !!(p.flags & M.air), parcel: !!(p.flags & M.parcel), grass: !!(p.flags & M.grass), taken: !!(p.flags & M.taken), steer: p.steer, slip: p.slip, squeal: p.squeal, yawRate: p.w, drift: Math.min(1, Math.abs(p.slip) / 6) });
     for (const q of cars) {
       const key = id * 65536 + q.id + (q.flags & F.parked ? 32768 : 0), f = q.flags, kind = this.kinds[q.type]; if (!kind) continue; if (this.ignored.get(key) > (this.t || 0)) continue;
       if (f & F.parked) { this.hooks.parked?.(id, q); continue; }
@@ -87,7 +87,7 @@ export class Net {
       parked.forEach((c, i) => { if (!c.moved || c.by || c.gone || c.state !== 'parked' || c.asleep && this.beat % 10) return; const d = from(c); if (d < NEAR) list.push([d, { ...c, id: i, w: c.w || 0, flags: F.parked | (c.asleep && F.asleep) | (c.wreck && F.wreck) }]); });
       list.sort((a, b) => a[0] - b[0]); list.length = Math.min(list.length, MOST);
     }
-    this.ws.send(pack({ x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: me.pitch, roll: me.roll, vx: me.vx, vz: me.vz, w: me.yawRate, steer: me.steer, slip: me.slip, squeal: me.squeal, flags: (me.braking && M.brake) | (me.airborne && M.air) | (me.parcel && M.parcel) | (moving && M.moving) | (me.kind === 'grass' && M.grass) }, list.map(l => l[1]))); return true;
+    this.ws.send(pack({ x: me.x, y: me.y, z: me.z, yaw: me.yaw, pitch: me.pitch, roll: me.roll, vx: me.vx, vz: me.vz, w: me.yawRate, steer: me.steer, slip: me.slip, squeal: me.squeal, flags: (me.braking && M.brake) | (me.airborne && M.air) | (me.parcel && M.parcel) | (moving && M.moving) | (me.kind === 'grass' && M.grass) | (me.taken && M.taken) }, list.map(l => l[1]))); return true;
   }
 }
 export { IDLE };

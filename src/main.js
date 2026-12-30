@@ -12,6 +12,8 @@ import { Stats } from './stats.js';
 import { Mirror } from './mirror.js';
 import { Net } from './net.js';
 import { Others } from './others.js';
+import { Race } from './race.js';
+import { RaceView } from './raceview.js';
 import { Courier } from './courier.js';
 import { CourierView } from './courierview.js';
 import { Life, registerStreetModels } from './life.js';
@@ -34,7 +36,7 @@ kinds.forEach((k, i) => Object.assign(k, { role: FLEET[i][1], weight: FLEET[i][2
 const sky = new Sky(renderer, scene), waterTime = createWater(scene, -2.6);
 const city = buildCity(scene), props = city.buildProps();
 const car = new CarPhysics(city.ground, city.solid, wx(5), wz(21) + 0.15 * T, Math.PI / 2);
-const model = await createCarModel(); scene.add(model.root);
+const model = await createCarModel(); model.root.traverse(o => { if (o.isMesh) o.renderOrder = 1.8; }); scene.add(model.root);   // after the outlines of other players
 const smoke = createSmoke(city.smoke), lampView = createLampView(scene, city.bulbs), signals = new SignalView(scene, city.signals);
 const skids = new Skids(scene), dust = new Particles(scene, city.ground), shake = new Shake(), sound = new Sound(), ownGlow = new Glow(scene, 72);
 const trains = new Trains(scene, city.lines), boats = new Boats(scene, city.boats.fleet, city.boats.level), trainGlow = new Glow(scene, 40);
@@ -53,7 +55,7 @@ const services = new Services(traffic, { visible: watched, sites: city.built, si
 const life = new Life({ scene, city, traffic, services, props, dust, sound, sky, shake, trains }), forward = new THREE.Vector3();
 
 // ---- money, shown top right: damage takes it away, and the further below zero it goes the harder the police try. Being caught wipes the debt, along with the player's place in the city
-const wanted = new Wanted((amount, victim) => { services.debt = wanted.own; if (amount > 0) services.offence(amount, victim); }), bill = new Bill(sound), tally = new Stats(); let bust = null;
+const wanted = new Wanted((amount, victim) => { if (race.on) return; services.debt = wanted.own; if (amount > 0) services.offence(amount, victim); }), bill = new Bill(sound), tally = new Stats(); let bust = null;
 const special = props.onHit; props.onHit = (p, mine) => { special(p); if (mine) wanted.prop(p.id); };
 services.onCaught = () => { if (!bust?.mine) { bust = { t: 0, mine: true, from: wanted.money, time: wanted.time, parcels: wanted.parcels, total: wanted.total, done: false }; if (net.on) { net.bust(); if (courier.job) net.say({ t: 'lost' }); } wanted.frozen = true; shake.add(.5); } };
 /** Second-hand damage counts too: a car the player has just sent flying hits something else. */
@@ -84,14 +86,25 @@ const net = new Net(WORLD === 'off' ? null : WORLD, kinds, {
     c.by = by; c.heard = sim; c.to = q; c.moved = c.asleep = true; c.gone = false; if (Math.hypot(q.x - c.x, q.z - c.z) > 14) Object.assign(c, { x: q.x, y: q.y, z: q.z, yaw: q.yaw });
   },
   event(m) {
-    if (m.k === 'mine') { const c = traffic.cars.find(c => (c.id & 32767) === m.i && !c.hunting); if (c) traffic.remove(c); }
+    if (m.k === 'race') race.hear(m, car, net.players);
+    else if (m.k === 'mine') { const c = traffic.cars.find(c => (c.id & 32767) === m.i && !c.hunting); if (c) traffic.remove(c); }
     else if (m.k === 'hit') { const c = traffic.cars.find(c => (c.id & 32767) === m.i); if (c && [m.vx, m.vz, m.w, m.p].every(Number.isFinite)) { const far = 70, cap = v => Math.max(-far, Math.min(far, v)); traffic.crash(c); c.vx = cap(m.vx); c.vz = cap(m.vz); c.w = Math.max(-5, Math.min(5, m.w)); c.v = Math.hypot(c.vx, c.vz); if (m.s > .4) services.rammed(c, m.p, 1, 0); } }   // a friend has rammed one of the officers after this player
     else if (m.k === 'fx' && [m.x, m.y, m.z, m.vx, m.vz, m.p].every(Number.isFinite) && Math.hypot(m.x - car.x, m.z - car.z) < 200) { m.p = Math.min(40, m.p); const k = Math.min(1, m.p / 26); dust.sparks(m.x, m.y, m.z, m.vx, m.vz, Math.round(6 + k * 60)); if (k > .15) { dust.debris(m.x, m.y, m.z, m.vx, m.vz, Math.round(k * 34)); for (let i = 0; i < 3 + k * 7; i++) dust.smoke(m.x, m.y - .5, m.z, m.vx * .5, m.vz * .5, .9, [.62, .62, .66]); } sound.crash(m.x, m.z, eye, m.p, !!m.m); }
   },
 });
 wanted.onCharge = a => net.charge(a);
+// ---- a race against whoever is alongside. The police sit it out, the parcels wait
+let warp = false; const raceView = new RaceView(sound), race = new Race(courier, {
+  say: m => net.say({ t: 'x', k: 'race', ...m }), clock: () => net.clock, id: () => net.id, busy: () => !!(bust || services.hunt || wanted.frozen),
+  begin(p) {
+    push.t = 0; line(p); warp = true; for (const c of [...traffic.cars]) if (Math.hypot(c.x - car.x, c.z - car.z) < 60 && Math.abs(c.y - car.y) < 6) traffic.remove(c); report(true);
+  },
+  end(result) { raceView.end(result); report(true); },
+});
+/** Put the car on the starting line. */
+const line = p => { car.x = p.x; car.y = p.y; car.z = p.z; car.yaw = p.yaw; car.vx = car.vz = car.vy = car.yawRate = car.steer = car.slip = car.pitch = car.roll = car.push = 0; car.airborne = false; px = car.x; py = car.y; pz = car.z; pyaw = car.yaw; };
 /** Say where this car is and what it is running. */
-const report = force => net.report(Object.assign(Object.create(car), { parcel: !!courier.job }), traffic.cars, parked, undefined, force);
+const report = force => net.report(Object.assign(Object.create(car), { parcel: !!courier.job && !race.on, taken: race.taken }), traffic.cars, parked, undefined, force);
 /** Start on a free stretch of road, not on top of somebody. */
 function berth() {
   const s = Math.sin(car.yaw), c = Math.cos(car.yaw), x0 = car.x, z0 = car.z; for (const d of [0, 9, -9, 18, -18, 27, -27, 36, -36, 45]) {
@@ -101,7 +114,7 @@ function berth() {
 function together(dt) {
   if (settle > 0 && (settle -= dt, crowd.some(o => Math.hypot(o.x - car.x, o.z - car.z) < 6))) { settle = 0; if (Math.abs(car.speed) < 2) berth(); }
   net.step(dt); crowd = [...net.players.values()]; traffic.others = crowd; traffic.guests = [...net.guests.values()]; courier.rivals = crowd.filter(o => !o.parcel); if (net.on) { if (!bust?.mine) show(); const late = net.clock - traffic.time; if (late > 1) traffic.time += late; else traffic.time += Math.max(-dt * .3, late * dt); }
-  if (!bust?.mine) services.debt = performance.now() - lastKey > 60000 && Math.abs(car.speed) < 1 && !services.hunt?.caught ? 0 : wanted.own;   // the police go after each player for their own damage only, and nobody bothers with a player who has walked away from the keys
+  if (!bust?.mine) services.debt = performance.now() - lastKey > 60000 && Math.abs(car.speed) < 1 && !services.hunt?.caught || race.on ? 0 : wanted.own;   // the police go after each player for their own damage only, and nobody bothers with a player who has walked away from the keys
   for (const c of parked) if (c.by) { if (sim - c.heard > 3) { c.by = 0; continue; } const q = c.to, k = 1 - Math.exp(-11 * dt); q.x += q.vx * dt; q.z += q.vz * dt; q.vx *= Math.exp(-2 * dt); q.vz *= Math.exp(-2 * dt); c.vx = q.vx; c.vz = q.vz; c.v = Math.hypot(q.vx, q.vz); c.x += (q.x - c.x) * k; c.z += (q.z - c.z) * k; c.y += (q.y - c.y) * k; let a = q.yaw - c.yaw; a -= Math.round(a / 6.283185) * 6.283185; c.yaw += a * k; }
   if (net.on && crowd.length && (trainT -= dt) <= 0) { trainT = 4; if (crowd.every(o => o.id > net.id)) net.say({ t: 'tr', l: trains.tell() }); }
 }
@@ -131,10 +144,10 @@ function arrest(dt) {
 // ---- input: WASD or arrow keys to drive, space for the mirror
 const KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'mirror' };
 let lastKey = performance.now(); const held = new Set(), on = d => !(bust?.mine && bust.t < 4.6) && [...held].some(k => KEYS[k] === d);   // no driving while under arrest
-addEventListener('keydown', e => { lastKey = performance.now(); if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
+addEventListener('keydown', e => { lastKey = performance.now(); if (e.code === 'KeyE' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) race.ask(car); if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
 addEventListener('keyup', e => { held.delete(e.code); if (e.key === 'Meta') held.clear(); });
 addEventListener('blur', () => held.clear());
-document.addEventListener('visibilitychange', () => { if (document.hidden) { held.clear(); net.say({ t: 'away' }); } net.hidden = document.hidden; sound.pause(document.hidden); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) { held.clear(); race.quit(); net.say({ t: 'away' }); } net.hidden = document.hidden; sound.pause(document.hidden); });
 
 // ---- resolution adapts to keep the frame rate smooth
 let cap = 1.75, ratio = 1;
@@ -195,8 +208,8 @@ function impact(x, y, z, vx, vz, power, metal) {
 const WHEELS = [[1.02, .82], [1.02, -.82], [-1.02, .82], [-1.02, -.82]]; let puffT = 0;
 function tyres(dt) {
   const s = Math.sin(car.yaw), c = Math.cos(car.yaw), v = Math.abs(car.speed), grip = !car.airborne, soft = car.kind === 'grass';
-  const slide = Math.max(0, Math.abs(car.slip) - 3.3) / 5, stop = car.braking && v > 6 ? .75 : 0, spin = on('up') && car.speed > .3 && car.speed < 8 ? .7 * (1 - car.speed / 9) : 0; car.squeal = grip && !soft ? Math.min(1, Math.max(slide * 1.3, stop * .8, spin)) : 0;
-  WHEELS.forEach(([f, l], i) => { const k = grip ? Math.min(1, Math.max(slide, stop, i > 1 ? spin : 0)) : 0, x = car.x + s * f + c * l, z = car.z + c * f - s * l; skids.mark('p' + i, x, k > .06 ? city.ground(x, z, car.y + 1.6).y : car.y, z, soft && v > 5 ? .35 : k, time); });
+  const pace = Math.min(1, Math.hypot(car.vx, car.vz) / 9), slide = Math.max(0, car.slideR - 1.15) * .75 * pace, scrub = Math.max(0, car.slideF - 1.3) * .5 * pace, stop = car.braking && v > 6 ? Math.max(0, car.pedal - .72) * 2.7 : 0, spin = on('up') && car.speed > .3 && car.speed < 8 ? .7 * (1 - car.speed / 9) : 0; car.squeal = grip && !soft ? Math.min(1, Math.max(slide * 1.2, scrub, stop * .8, spin)) : 0;
+  WHEELS.forEach(([f, l], i) => { const k = grip ? Math.min(1, Math.max(i > 1 ? slide : scrub, stop, i > 1 ? spin : 0)) : 0, x = car.x + s * f + c * l, z = car.z + c * f - s * l; skids.mark('p' + i, x, k > .06 ? city.ground(x, z, car.y + 1.6).y : car.y, z, soft && v > 5 ? .35 : k, time); });
   puffT += dt; if (puffT > .028) { puffT = 0; for (const [f, l] of WHEELS.slice(2)) { const x = car.x + s * f + c * l, z = car.z + c * f - s * l; if (car.squeal > .22 && Math.random() < car.squeal + .2) dust.smoke(x, car.y, z, car.vx, car.vz, car.squeal * 1.1); if (grip && soft && v > 6) dust.smoke(x, car.y, z, car.vx, car.vz, Math.min(1, v / 22), [.72, .66, .48]); } }
   for (const o of crowd) if (o.squeal > .1 && !o.airborne && Math.hypot(o.x - car.x, o.z - car.z) < 130) { const S = Math.sin(o.yaw), C = Math.cos(o.yaw); WHEELS.forEach(([f, l], i) => { const x = o.x + S * f + C * l, z = o.z + C * f - S * l; skids.mark('o' + o.id + i, x, o.y, z, o.squeal, time); if (i > 1 && Math.random() < dt * 36 * o.squeal) dust.smoke(x, o.y, z, o.vx, o.vz, o.squeal * 1.1); }); }
   for (const t of [...traffic.cars, ...traffic.guests]) {   // everyone else's tyres
@@ -212,7 +225,8 @@ let px = car.x, py = car.y, pz = car.z, pyaw = car.yaw, odd = false;
 function simulate() {
   px = car.x; py = car.y; pz = car.z; pyaw = car.yaw; sim += STEP; wanted.tick(STEP, Math.abs(car.speed) > 1); eye.x = car.x; eye.y = car.y; eye.z = car.z; eye.yaw = cam.yaw;
   const before = car.impact, bx = car.vx, bz = car.vz, knocked = props.hits || 0;
-  car.step(STEP, on('up') - on('down'), on('left') - on('right')); props.step(car, STEP, crowd); meetOthers();
+  car.step(STEP, bust?.mine && bust.t < 4.6 ? -(car.speed > .5) : on('up') - on('down'), on('left') - on('right'));   // under arrest the car pulls up by itself
+  if (race.held) line(race.on.pose); props.step(car, STEP, crowd); meetOthers();
   if ((props.hits || 0) > knocked) { sound.knock(car.x, car.z, eye, Math.abs(car.speed)); shake.add(.05); }
   if (car.impact > before + 2.2) { wanted.building(car.impact); const p = car.impact, dx = bx - car.vx, dz = bz - car.vz, d = Math.hypot(dx, dz) || 1; impact(car.x + dx / d * 1.3, car.y + .7, car.z + dz / d * 1.3, car.vx, car.vz, p, false); }
   if (push.t > 0) {   // shoving a vehicle along: sparks, tyre smoke and bits flying off for as long as it lasts
@@ -230,7 +244,7 @@ function simulate() {
     const nx = car.rubX, nz = car.rubZ, along = Math.abs(car.vx * nz - car.vz * nx); if (along > 2) { wanted.scrape(along * STEP); shake.add(.0012 * Math.min(20, along)); sound.scrape(car.x, car.z, eye, along); if (Math.random() < along * .03) dust.sparks(car.x - nx * 1.1 + car.vx * .02, car.y + .5, car.z - nz * 1.1 + car.vz * .02, car.vx * .5, car.vz * .5, 3); if (Math.random() < along * .006) dust.smoke(car.x - nx * 1.1, car.y + .3, car.z - nz * 1.1, car.vx, car.vz, .7, [.7, .69, .68]); }
   }
   if (car.landing) { const k = Math.min(1, car.landing / 22); if (car.landing > 3) { shake.add(k * .8); cam.dip = k * 1.1; sound.thud(k); for (let i = 0; i < 12 * k; i++) dust.smoke(car.x, car.y, car.z, car.vx + (Math.random() - .5) * 26, car.vz + (Math.random() - .5) * 26, .8); if (k > .4) dust.sparks(car.x, car.y + .1, car.z, car.vx, car.vz, 16); } car.landing = 0; }
-  if (odd = !odd) { together(STEP * 2); traffic.step(STEP * 2, car, watched); services.goal = courier.job?.to; services.step(STEP * 2, car); life.step(STEP * 2, car, eye); manners(); if (!bust) courier.step(STEP * 2, car); }
+  if (odd = !odd) { together(STEP * 2); traffic.step(STEP * 2, car, watched); services.goal = courier.job?.to; services.step(STEP * 2, car); life.step(STEP * 2, car, eye); manners(); race.step(STEP * 2, car, net.players); if (!bust || race.on) courier.step(STEP * 2, car); }
   // car against car
   const cars = traffic.cars;
   for (const c of traffic.parked) {   // parked cars get shoved, spun and dented like any other
@@ -261,7 +275,7 @@ function manners() {
 const head = new THREE.Vector3(), tmp = new THREE.Vector3(); let headI = 0;
 const glows = () => [ownGlow, trainGlow, life.glow, trafficView.glow, signals.glow, ...lampView.glows], sprites = () => [...glows(), dust].map(g => g.m?.uniforms.h).filter(Boolean);
 function draw(dt, snap) {
-  if (arrest(dt)) { acc = 0; snap = true; }
+  if (arrest(dt) || warp) { acc = 0; snap = true; warp = false; } raceView.update(race, dt);
   time += dt; const a = acc / STEP, x = px + (car.x - px) * a, y = py + (car.y - py) * a, z = pz + (car.z - pz) * a, yaw = pyaw + (car.yaw - pyaw) * a, v = Math.abs(car.speed);
   report(); if (dt) sky.update(dt, net.clock); shake.rumble = car.airborne ? 0 : Math.max(0, (v - 30) / 16) * .012 + (car.kind === 'grass' ? Math.min(.05, v * .003) : 0); shake.update(dt);
   model.update(car, x, y, z, yaw, dt); chase(x, y, z, yaw, dt, snap);
@@ -269,7 +283,7 @@ function draw(dt, snap) {
   const cover = skyAt(x, y, z), want = Math.max(sky.night, cover < .28 ? 1 : 0); headI += (want - headI) * (snap ? 1 : 1 - Math.exp(-5 * dt)); model.root.updateMatrixWorld();
   U.uHeadP.value.copy(head.set(0, .95, 1.72).applyMatrix4(model.root.matrixWorld)); U.uHeadD.value.copy(tmp.set(0, .95 - .11, 2.72).applyMatrix4(model.root.matrixWorld)).sub(head).normalize(); U.uHeadR.value.set(.62, .95, 1.72).applyMatrix4(model.root.matrixWorld).sub(head); U.uHeadI.value = headI * 3;
   ownGlow.begin();
-  for (const q of [-.54, .54]) { tmp.set(q, .8, -1.98).applyMatrix4(model.root.matrixWorld); const k = car.braking ? 1.9 : .7 * headI; if (k > .03) ownGlow.add(tmp.x, tmp.y, tmp.z, k, k * .06, k * .03, car.braking ? 1.6 : 1); } others.update(net.players, dt, camera.position, ownGlow, sky.night); ownGlow.end();
+  for (const q of [-.54, .54]) { tmp.set(q, .8, -1.98).applyMatrix4(model.root.matrixWorld); const k = car.braking ? 1.9 : .7 * headI; if (k > .03) ownGlow.add(tmp.x, tmp.y, tmp.z, k, k * .06, k * .03, car.braking ? 1.6 : 1); } others.update(net.players, dt, ownGlow, sky.night); ownGlow.end();
   if (dt) tyres(dt); const hh = renderer.domElement.height / 2; dust.step(dt, hh); skids.m.uniforms.t.value = time;
   fm.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse.copy(camera.matrixWorld).invert()); frustum.setFromProjectionMatrix(fm);
   mirror.aim(on('mirror'), model.root, dt); everyone(dt); courierView.update(courier, car, dt, camera.position);
@@ -297,7 +311,7 @@ function frame(now) {
 const sample = await others.sample(); draw(0, true); scene.remove(sample); canvas.classList.add('ready'); requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) window.__drive = {
-  net, others, services, wanted, bill, tally, mirror, courier, courierView, get bust() { return bust; }, life, parked, trains, boats, car, city, props, composer, camera, renderer, scene, held, THREE, cam, sky, traffic, dust, skids, shake, sound, stats, trafficView, signals, U,
+  net, race, others, services, wanted, bill, tally, mirror, courier, courierView, get bust() { return bust; }, life, parked, trains, boats, car, city, props, composer, camera, renderer, scene, held, THREE, cam, sky, traffic, dust, skids, shake, sound, stats, trafficView, signals, U,
   pause(v) { paused = v; }, get ratio() { return ratio; }, get time() { return time; },
   /** Advance deterministically without waiting for real time. */
   run(sec, keys = []) { held.clear(); keys.forEach(k => held.add(k)); for (let i = 0; i < Math.round(sec * 120); i++) simulate(); held.clear(); },

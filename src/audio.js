@@ -72,6 +72,10 @@ export class Sound {
     if (metal || k > .3) { for (const f of [517, 843, 1371, 2210]) this.tone(to, 'triangle', f * (.9 + Math.random() * .2), f * .82, .10 * (.4 + k), .18 + Math.random() * .3); this.burst(to, 'bandpass', 3400, 1.4, .30 * (.3 + k), .3 + k * .4, .7); }
     if (k > .45) for (let i = 0; i < 6; i++) this.tone(to, 'sine', 2600 + Math.random() * 3600, 2200 + Math.random() * 2000, .035, .09 + Math.random() * .12, .06 + Math.random() * .35);   // glass
   }
+  /** On your marks, and off; and how it went. */
+  beep(go) { if (!this.ready('beep', .2)) return; const f = go ? 1047 : 523; this.tone(this.bus, 'square', f, f, .07, go ? .55 : .2); this.tone(this.bus, 'triangle', f, f, .22, go ? .7 : .25); }
+  win() { if (!this.ready('race', 1)) return; for (const [f, at] of [[523, 0], [659, .12], [784, .24], [1047, .38], [1319, .38]]) { this.tone(this.bus, 'triangle', f, f, .16, .5, at); this.tone(this.bus, 'square', f, f, .03, .3, at); } }
+  lost() { if (!this.ready('race', 1)) return; for (const [f, at] of [[392, 0], [349, .2], [294, .42]]) { this.tone(this.bus, 'triangle', f, f * .97, .2, .45, at); this.tone(this.bus, 'sine', f / 2, f * .48, .14, .5, at); } }
   thud(k) { if (!this.ready('thud', .15)) return; this.tone(this.bus, 'sine', 95, 30, .75 * k, .26); this.burst(this.bus, 'lowpass', 420, .8, .5 * k, .18, .4); }
 // Money: coins that rattle upwards while it comes in and downwards while it goes out, a till for a payment, a hollow drop for a big loss, and a reel running back to zero after an arrest
   tick(k, up) { if (!this.ready('tick', .055)) return; const f = (up ? 880 : 990) * 2 ** (k * (up ? 1.1 : -1.2)) * (.98 + Math.random() * .04); this.tone(this.bus, 'triangle', f, f * .96, .085, .06); this.tone(this.bus, 'sine', f * 2.76, f * 2.7, .03, .09); this.burst(this.bus, 'highpass', 5200, .7, .03, .025); }

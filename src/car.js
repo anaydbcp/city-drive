@@ -7,7 +7,24 @@ export const TOP_SPEED = 46;
 const REACH = 2.6;   // how far above the wheels a surface still counts as ground (steep ramps at full speed need ~1.2)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-/** Arcade driving model. Pure state plus step(), so tests can run it without rendering. */
+// Everything below is per kilogram of car, in metres and seconds.
+const NOSE = 1.2, TAIL = 1.2, BASE = NOSE + TAIL, SPIN = 1.5;   // axles ahead of and behind the middle, and how unwilling the car is to turn
+const GRIP = 20, REAR = 1.1, PEAK = .14;      // cornering a tyre can give; the rear pair has a little more; the slip angle where it gives most
+const LIFT = .14;                             // how much weight moves between the axles when braking or accelerating
+const PULL = 13, POWER = 290, DRAG = .0012, ROLL = 1, ENGINE = 1.4;
+const BRAKES = 17.5, FRONT = .62;             // full braking, and the front axle's part of it
+const LOCK = .46, HOLD = .3, GEARS = [0, 9, 17, 26, 36, 99];
+const ramp = (v, lo, hi) => { const t = clamp((v - lo) / (hi - lo), 0, 1); return t * t * (3 - 2 * t); };
+/** Share of a tyre's grip at a slip angle: climbs to 1 at PEAK, then eases off to about .85 when it slides. */
+const bite = a => Math.sin(1.35 * Math.atan(2.32 * a / PEAK));
+/** The slip angle that gives a wanted share of the grip, so half the steering is half the cornering. */
+const lean = k => PEAK / 2.32 * Math.tan(Math.asin(clamp(k, -.985, .985)) / 1.35);
+
+/**
+ * The driving model: two axles, each with a tyre that can only give so much grip, shared between turning and braking or pulling.
+ * Weight moves forward under braking (the nose bites, the tail goes light) and back under power.
+ * Pure state plus step(), so tests can run it without rendering.
+ */
 export class CarPhysics {
   constructor(ground, colliders, x, z, yaw) {
     Object.assign(this, { ground, colliders });
@@ -18,8 +35,60 @@ export class CarPhysics {
     this.y = this.ground(this.x, this.z, 2).y;
     this.vx = this.vz = this.vy = this.yawRate = this.steer = 0;
     this.pitch = this.roll = this.slip = this.impact = 0; this.airborne = false; this.braking = false; this.landing = 0; this.drift = 0; this.kind = 'road';
+    this.pedal = this.gas = this.wait = this.shift = this.gear = this.push = this.wheel = this.slideF = this.slideR = 0;
   }
   get speed() { return this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw); }
+
+  /** Pedals and steering wheel: a key is either down or up, a foot and a pair of hands are not. */
+  controls(dt, throttle, steerInput, f, v) {
+    const back = throttle < 0 && (f > .3 || this.wait > 0), stop = back || throttle > 0 && f < -.3;
+    // The brakes bite at once and then come on harder the longer the key is held: a tap trims the speed, holding it stops the car
+    this.pedal = stop ? Math.min(1, Math.max(this.pedal, .3) + 2.6 * dt) : Math.max(0, this.pedal - 9 * dt);
+    if (back && f > .3) this.wait = .3; else this.wait = throttle < 0 ? Math.max(0, this.wait - dt) : 0;   // a moment at a standstill before reverse goes in
+    this.gas = throttle > 0 && !stop ? Math.min(1, this.gas + 7 * dt) : Math.max(0, this.gas - 12 * dt);
+    this.braking = stop && (Math.abs(f) > .3 || this.wait > 0);
+    // Quick hands in a car park, calm ones on the highway
+    const fast = ramp(v, 6, 42), rate = steerInput && steerInput * this.steer >= 0 ? 9 - 4.8 * fast : 11 - 2 * fast;
+    this.steer += (steerInput - this.steer) * (1 - Math.exp(-rate * dt));
+    if (this.gear < 4 && f > GEARS[this.gear + 1] - .5) { this.gear++; if (throttle > 0) this.shift = .13; } else if (this.gear && f < GEARS[this.gear] - 3.5) this.gear--;
+    this.shift = Math.max(0, this.shift - dt);
+  }
+
+  /** What the tyres do to the car in a moment too short for anything to change much. Returns [forward speed, sideways speed]. */
+  tyres(dt, f, l, throttle, grass) {
+    const v = Math.hypot(f, l), a = Math.abs(f), way = f < 0 ? -1 : 1, mu = grass ? .55 : 1 + .12 * ramp(v, 20, 46);   // air presses the car down at speed
+    const front = Math.max(2, GRIP / 2 - LIFT * this.push) * mu, rear = Math.max(2, GRIP / 2 + LIFT * this.push) * mu * REAR;
+    // along the car
+    let pull = 0, brakeF = 0, brakeR = 0, w = this.yawRate;
+    const beta = Math.atan2(l, Math.max(a, 1));
+    if (this.pedal > 0 && this.braking) { const b = BRAKES * this.pedal * mu * Math.min(1, a / 1.2 + .25); brakeF = Math.min(b * FRONT, front * .93); brakeR = Math.min(b * (1 - FRONT), rear * .8); }
+    else if (throttle >= 0) pull = this.gas * Math.min(PULL * (grass ? .7 : 1), POWER / Math.max(a, 1)) * (1 - ramp(f, TOP_SPEED - 1.5, TOP_SPEED + .8)) * (this.shift ? .45 : 1);
+    else if (f <= .3) pull = -11 * Math.max(0, 1 - a / 14);
+    pull = clamp(pull, -rear * .95, rear * 1.25);
+    // sideways: the wheels are held at an angle to where the nose is really going, so full lock asks for all the front tyres have and never more, and
+    // letting go of the key lets them trail, which is what catches a slide
+    const going = a > .5 ? Math.atan2(l + NOSE * w, a) : 0, ask = lean(this.steer * (.62 + .38 * ramp(v, 6, 17)));
+    let turn = clamp(way > 0 ? going + ask : this.steer * LOCK, -.62, .62); if (this.steer * turn > 0) turn = clamp(turn, -LOCK, LOCK);
+    const aF = way > 0 ? going - turn : going, aR = Math.atan2(l - TAIL * w, Math.max(a, .5));
+    const spare = (used, most, k) => Math.sqrt(Math.max(.12, 1 - k * Math.min(1, (used / most) ** 2)));   // what is left for turning while the tyre also brakes or pulls
+    const sideF = -bite(aF) * front * spare(brakeF, front, .75), sideR = -bite(aR) * rear * spare(brakeR + Math.abs(pull), rear, brakeR ? .95 : .62);
+    const drag = (ROLL + DRAG * v * v + (throttle > 0 ? 0 : ENGINE * Math.min(1, a / 6)) + (grass ? .0125 * v * v : 0)), hill = 9.8 * Math.sin(this.pitch);
+    
+    // at a walking pace, and in reverse, the wheels simply roll where they point
+    const roll = Math.max(1 - ramp(v, 2.5, 7), way < 0 ? (1 - ramp(Math.abs(l), 2, 5)) * (1 - ramp(v, 15, 21)) : 0), dyn = 1 - roll;
+    const along = pull - way * (brakeF + brakeR) - sideF * Math.sin(turn) * way * dyn, path = clamp((sideF + sideR) / Math.max(v, 4), -3, 3);
+    let w1 = w + (NOSE * sideF * Math.cos(turn) - TAIL * sideR) / SPIN * dt * dyn, l1 = l + (sideF * Math.cos(turn) + sideR - f * w) * dt * dyn, f1 = f + (along + l * w * dyn) * dt;
+    if (roll) { const crawl = this.steer * LOCK, k = roll * (1 - Math.exp(-14 * dt)); w1 += (clamp(f * Math.tan(crawl) / BASE, -GRIP / Math.max(a, 1), GRIP / Math.max(a, 1)) - w1) * k; l1 += (w1 * TAIL * .5 - l1) * k; }
+    // a slide is caught before it becomes a spin: the wider the angle, the more the car only turns as fast as it is really going round
+    const over = Math.max(0, Math.abs(beta) - HOLD); if (over && way > 0) { const calm = path * (1 - Math.min(1, over * 5)); if ((w1 - calm) * beta < 0) w1 -= (w1 - calm) * Math.min(1, over * 60 * dt); }
+    // rolling to a stop, and staying there on a slope
+    const loss = drag * dt; f1 += hill * dt;
+    if (!throttle || this.wait > 0) { if (Math.abs(f1) <= loss + (Math.abs(f) < .4 ? Math.abs(hill) * dt + .02 : 0)) f1 = 0; else f1 -= Math.sign(f1) * loss; } else f1 -= Math.sign(f1) * Math.min(loss, Math.abs(f1));
+    if (this.braking && f * f1 < 0) f1 = 0;
+    this.push += ((f1 - f) / dt - l * w * dyn - this.push) * (1 - Math.exp(-12 * dt)); this.push = clamp(this.push, -20, 16);
+    this.yawRate = w1; this.wheel = roll > .5 ? this.steer * LOCK : turn; this.slideF = dyn * Math.abs(aF) / PEAK; this.slideR = dyn * Math.abs(aR) / PEAK;
+    return [f1, l1];
+  }
 
   /** Meet another vehicle as a rigid body, then carry the result back into the driving model. */
   meet(other, collide) {
@@ -42,39 +111,11 @@ export class CarPhysics {
     let f = this.vx * s + this.vz * c, l = this.vx * c - this.vz * s;   // forward, left
     const grass = !this.airborne && g0.kind === 'grass'; this.kind = g0.kind;
 
-    this.braking = false;
-    if (!this.airborne) {
-      if (throttle > 0) {
-        if (f < -0.3) { f += 48 * dt; this.braking = true; }
-        else f += 25 * Math.max(0, 1 - Math.pow(Math.max(0, f) / (grass ? 24 : TOP_SPEED), 1.7)) * dt;
-      } else if (throttle < 0) {
-        if (f > 0.3) { f = Math.max(0, f - 48 * dt); this.braking = true; }
-        else f -= 17 * Math.max(0, 1 - Math.abs(Math.min(0, f)) / 14) * dt;
-      } else {
-        const d = (3.5 + Math.abs(f) * 0.28) * dt; f = Math.abs(f) <= d ? 0 : f - Math.sign(f) * d;
-      }
-      if (grass && Math.abs(f) > 24) f -= Math.sign(f) * 22 * dt;
-    }
-
-    this.steer += (steerInput - this.steer) * (1 - Math.exp(-(steerInput ? 7 : 11) * dt));
-    const a = Math.abs(f), grip = 44;
-    // Holding a sharp turn at speed loosens the tyres; straightening up lets them bite again
-    const ramp = (v, lo, hi) => { const t = clamp((v - lo) / (hi - lo), 0, 1); return t * t * (3 - 2 * t); };
-    const loose = this.airborne || f < 0 ? 0 : ramp(Math.abs(this.steer), 0.6, 0.97) * ramp(a, 11, 20) * (this.braking ? 1 : 0.85);
-    this.drift += (loose - this.drift) * (1 - Math.exp(-(loose > this.drift ? 9 : 4) * dt));
-    const want = Math.sign(f) * this.steer * Math.min(a / 6.2, grip / Math.max(a, 1)) * (1 + 0.22 * this.drift);
-    this.yawRate += (want - this.yawRate) * (1 - Math.exp(-(this.airborne ? 0.5 : 10) * dt));
-    this.yaw += this.yawRate * dt;
-
-    if (!this.airborne) {
-      const kept = l * Math.exp(-(9 - 6.9 * this.drift) * dt);
-      if (throttle > 0 && f > 0 && f < TOP_SPEED) f += Math.abs(l - kept) * 0.1 * this.drift;   // power carries the car out of the slide
-      l = kept;
-    }
-    this.slip = l;
-    const s2 = Math.sin(this.yaw), c2 = Math.cos(this.yaw);
-    // Velocity is carried over in world space, which is what makes the tail step out in fast corners.
-    const wxv = s * f + c * l, wzv = c * f - s * l;
+    this.controls(dt, throttle, steerInput, f, Math.hypot(f, l));
+    if (this.airborne) { this.yawRate *= Math.exp(-.5 * dt); this.yaw += this.yawRate * dt; this.push *= Math.exp(-6 * dt); }
+    else for (let i = 0; i < 4; i++) { [f, l] = this.tyres(dt / 4, f, l, throttle, grass); this.yaw += this.yawRate * dt / 4; }
+    this.slip = l; this.drift = ramp(Math.abs(Math.atan2(l, Math.max(4, Math.abs(f)))), .1, .4) * ramp(Math.hypot(f, l), 5, 10);
+    const s2 = Math.sin(this.yaw), c2 = Math.cos(this.yaw), wxv = this.airborne ? this.vx : s2 * f + c2 * l, wzv = this.airborne ? this.vz : c2 * f - s2 * l;
     this.vx = wxv; this.vz = wzv;
     this.x += this.vx * dt; this.z += this.vz * dt;
 
@@ -152,19 +193,20 @@ export async function createCarModel(colour = null) {
   const lampMat = new THREE.MeshStandardMaterial({ color: 0x7a0d0d, emissive: 0xff1a10, emissiveIntensity: 0.25, roughness: 0.4 });
   const lampGeo = new THREE.BoxGeometry(0.2, 0.07, 0.03), lamps = [-0.36, 0.36].map(x => { const m = new THREE.Mesh(lampGeo, lampMat); m.position.set(x, 0.52, -1.285); body.add(m); return m; });
 
-  let bodyPitch = 0, bodyRoll = 0, prev = 0;
+  let bodyPitch = 0, bodyRoll = 0, dPitch = 0, dRoll = 0, prev = 0, surge = 0;
   return {
     root, body, wheels, lamps,
     update(p, x, y, z, yaw, dt) {
       root.position.set(x, y, z); root.rotation.set(p.pitch, yaw, p.roll);
       const v = p.speed, acc = dt > 0 ? clamp((v - prev) / dt, -60, 60) : 0; prev = v;
-      const k = 1 - Math.exp(-9 * dt);
-      bodyPitch += (clamp(-acc * 0.0011, -0.05, 0.06) - bodyPitch) * k;
-      bodyRoll += (clamp(p.yawRate * v * 0.0019, -0.085, 0.085) - bodyRoll) * k;
+      surge += (acc - surge) * (1 - Math.exp(-14 * dt));
+      // the body rides on springs: it dives, squats and leans, and settles with a small sway
+      const nod = clamp(-surge * .0026, -.05, .055), lean = clamp((p.yawRate || 0) * v * .0034, -.08, .08);
+      for (let t = Math.min(dt, .1); t > 1e-6; t -= 1 / 120) { const h = Math.min(t, 1 / 120); dPitch += ((nod - bodyPitch) * 150 - dPitch * 14) * h; bodyPitch += dPitch * h; dRoll += ((lean - bodyRoll) * 130 - dRoll * 13) * h; bodyRoll += dRoll * h; }
       body.rotation.set(bodyPitch, 0, bodyRoll);
       for (const w of wheels) {
         w.spin.rotation.x = (w.spin.rotation.x + v * dt / (0.3 * SCALE)) % (Math.PI * 2);
-        if (w.front) w.pivot.rotation.y = clamp(p.steer * (0.52 - 0.3 * Math.min(1, Math.abs(v) / TOP_SPEED)) + p.drift * 1.3 * Math.atan2(p.slip, Math.max(4, Math.abs(v))), -0.6, 0.6);   // counter-steer in a slide
+        if (w.front) w.pivot.rotation.y = p.wheel !== undefined ? p.wheel : clamp(p.steer * (0.52 - 0.3 * Math.min(1, Math.abs(v) / TOP_SPEED)) + (p.drift || 0) * 1.3 * Math.atan2(p.slip, Math.max(4, Math.abs(v))), -0.6, 0.6);   // counter-steer in a slide
       }
       lampMat.emissiveIntensity += ((p.braking ? 4.5 : 0.25) - lampMat.emissiveIntensity) * (1 - Math.exp(-20 * dt));
     },

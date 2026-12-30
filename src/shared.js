@@ -49,7 +49,7 @@ export class World {
 const DV = b => new DataView(b.buffer, b.byteOffset, b.byteLength), lim = (v, m) => Math.max(-m, Math.min(m, Math.round(v) || 0)), wrap = a => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
 export const ME = 20, CAR = 18;
 export const F = { brake: 1, left: 2, right: 4, beacon: 8, siren: 16, hazard: 32, crash: 64, beaten: 128, wreck: 256, hunting: 512, post: 1024, parked: 2048, asleep: 4096 };
-export const M = { brake: 1, air: 2, parcel: 4, moving: 8, grass: 16 };
+export const M = { brake: 1, air: 2, parcel: 4, moving: 8, grass: 16, taken: 32 };   // taken: cannot be asked for a race
 /** One player and the cars their game is running, as [1, player, count, cars]. */
 export function pack(p, cars) {
   const b = new Uint8Array(2 + ME + cars.length * CAR), v = DV(b); b[0] = 1; let o = 1; const yaw = a => lim(wrap(a) * 10000, 32767);

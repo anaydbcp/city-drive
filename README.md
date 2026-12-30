@@ -14,10 +14,14 @@ Open the page and you are in, with whoever else is there. It is co-op: one debt,
 packages for all players. Anybody's delivery clears the debt; anybody's arrest ends the run for everyone.
 Packages wait all over the city, and each goes to whoever gets there first.
 
+Other players drive magenta cars with a white outline that shows through buildings, so you can always find them.
+Pull up next to one and press E to race: you are both put on a starting line, and red arrows lead to the finish.
+
 | Key | Action |
 |---|---|
 | WASD / arrow keys | Drive |
 | Space (hold) | Rear-view mirror |
+| E, next to another player | Race |
 
 ## Run it locally
 

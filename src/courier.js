@@ -10,7 +10,7 @@ export const levelOf = y => Math.round(y / RISE);
 export class Courier {
   /** clear(x, z, y): height of open air above a spot. */
   constructor(traffic, { random = Math.random, clear = () => 99 } = {}) {
-    Object.assign(this, { tr: traffic, random, offers: [], job: null, target: null, trail: null, inside: null, off: 0, think: 0, restock: 0, done: 0, rivals: [], known: [], onPick: null, onDrop: null });
+    Object.assign(this, { tr: traffic, random, offers: [], job: null, target: null, trail: null, inside: null, off: 0, think: 0, restock: 0, done: 0, rivals: [], known: [], course: null, onPick: null, onDrop: null });
     // Long enough straights, away from junctions, with open sky above
     const seen = new Set(); this.places = traffic.links.filter(l => l.len > 14 && traffic.kerb(l) && ![...l.next, ...l.prev].some(n => n.junction) && !seen.has(l.piece) && seen.add(l.piece)).map(l => this.site(l)).filter(s => clear(s.x, s.z, s.y + 1.5) > 14);
     this.world = this.alone = new World(this.table(), { random });   // whoever hands out the parcels; null while the server does
@@ -39,13 +39,13 @@ export class Courier {
   /** list: [id, from, to] of the parcels waiting; gone: ids taken by somebody. Without `gone` the list replaces everything. */
   stock(list, gone = null) {
     const { places } = this, had = new Map(gone ? this.offers.map(o => [o.id, o]) : []); for (const id of gone || []) had.delete(id); for (const [id, a, b] of list) if (places[a] && places[b] && !had.has(id)) had.set(id, { id, from: places[a], to: places[b] });
-    for (const o of this.offers) this.reserve(o.from, false); this.offers = [...had.values()]; for (const o of this.offers) this.reserve(o.from, true); if (this.job) this.reserve(this.job.to, true); if (!this.job && !this.offers.some(o => o.from === this.target)) this.target = this.trail = null;
+    for (const o of this.offers) this.reserve(o.from, false); this.offers = [...had.values()]; for (const o of this.offers) this.reserve(o.from, true); if (this.job) this.reserve(this.job.to, true); if (!this.course && !this.job && !this.offers.some(o => o.from === this.target)) this.target = this.trail = null;
   }
   refill(me) { this.restock = 1; if (this.world.fill([{ x: me.x, y: me.y, z: me.z, job: this.job ? this.places.indexOf(this.job.to) : null }])) this.stock(this.world.list(), []); }
   /** Nobody else pulls in where a parcel is waiting. */
   reserve(site, on) { for (const l of site.lanes) l.taken = on; }
   /** After an arrest, or when somebody else was quicker: the parcel is gone. */
-  reset() { if (this.job) this.reserve(this.job.to, false); this.job = this.target = this.trail = this.inside = null; this.think = 0; }
+  reset() { if (this.job) this.reserve(this.job.to, false); this.job = null; if (!this.course) this.target = this.trail = this.inside = null; this.think = 0; }
   /** The nearest few parcels as the crow flies. Those that another player is much closer to are left for them. */
   handy(me) {
     const d = (s, q) => Math.hypot(s.x - q.x, (s.y - q.y) * 3, s.z - q.z); return this.offers.map(o => { const mine = d(o.from, me); return { o, d: mine, k: this.rivals.some(r => d(o.from, r) < mine * .7) ? 1.8 : 1 }; }).sort((a, b) => a.d * a.k - b.d * b.k).slice(0, 5);
@@ -57,7 +57,8 @@ export class Courier {
   /** Driving into the circle is enough, at any speed. */
   step(dt, me) {
     if (this.world && (this.restock -= dt) <= 0) this.refill(me);
-    const at = this.inside = this.sites().find(s => Courier.inside(s, me)) || null; if (at) { if (this.job) this.drop(); else this.take(this.offers.find(o => o.from === at)); }
+    if (this.course) this.inside = Courier.inside(this.course, me) ? this.course : null;   // a race: the parcels can wait
+    else { const at = this.inside = this.sites().find(s => Courier.inside(s, me)) || null; if (at) { if (this.job) this.drop(); else this.take(this.offers.find(o => o.from === at)); } }
     if ((this.think -= dt) <= 0) { this.think = .1; this.guide(me, .1); }
   }
   take(o) { this.world?.take(o.id); this.restock = 0; this.stock([], [o.id]); this.job = o; this.reserve(o.to, true); this.target = this.trail = null; this.think = 0; this.onPick?.(o); }
@@ -70,7 +71,8 @@ export class Courier {
       let k = T.at, kd = 1e9; for (let i = Math.max(0, T.at - 3); i < Math.min(T.pts.length, T.at + 14); i++) { const p = T.pts[i], d = (p.x - me.x) ** 2 + (p.z - me.z) ** 2 + (Math.abs(p.y - me.y) > 4 ? 1e4 : 0); if (d < kd) { kd = d; k = i; } }
       T.at = k; const p = T.pts[k], v = Math.hypot(me.vx, me.vz); this.off = kd > 81 || v > 3 && (me.vx * p.ux + me.vz * p.uz) / v < -.3 ? this.off + dt : 0; lost = this.off > .4;
     }
-    if (!this.job && this.offers.length) {   // the nearest parcel, without changing its mind at every corner
+    if (this.course) { if (this.target !== this.course) { this.target = this.course; lost = true; } }
+    else if (!this.job && this.offers.length) {   // the nearest parcel, without changing its mind at every corner
       if (lost || (this.compare = (this.compare || 0) - dt) <= 0) { this.compare = 2; const a = this.lane(me, 14); if (a) { const near = this.handy(me), known = near.filter(n => n.o.from.field), next = near.find(n => !n.o.from.field); if (next && (!this.target || known.length)) { known.push(next); if (known.length < near.length) this.compare = .15; }   // working out the way to a place takes a moment: one at a time
         if (this.target && !known.some(n => n.o.from === this.target)) known.push({ o: { from: this.target }, k: 1 }); const d = new Map(known.map(n => [n.o.from, this.toGo(a, n.o.from) * n.k])), best = [...d].sort((p, q) => p[1] - q[1])[0]; if (best && (!d.has(this.target) || best[1] < d.get(this.target) * .65)) { if (this.target !== best[0]) lost = true; this.target = best[0]; } } }
     } else if (this.job && this.target !== this.job.to) { this.target = this.job.to; lost = true; }
