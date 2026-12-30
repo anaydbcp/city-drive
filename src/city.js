@@ -734,19 +734,22 @@ function createProps(scene, list, ground) {
   }
   return {
     items: sets, hits: 0, onHit: null, write,
-    step(car, dt) {
-      const s = Math.sin(car.yaw), c = Math.cos(car.yaw), sp = Math.hypot(car.vx, car.vz);
+    /** me: the player's car; others: anybody else's that may knock things over. */
+    step(me, dt, others = []) {
+      const all = [me, ...others].map(car => ({ car, s: Math.sin(car.yaw), c: Math.cos(car.yaw), sp: Math.hypot(car.vx, car.vz) }));
       for (const p of sets) {
+        for (const { car, s, c, sp } of all) {
         const dx = p.x - car.x, dz = p.z - car.z;
         if (Math.abs(dx) < 4 && Math.abs(dz) < 4 && Math.abs(p.y - car.y) < 1.6) {
           const f = dx * s + dz * c, l = dx * c - dz * s, r = p.r * .7;
           if (Math.abs(f) < 1.9 + r && Math.abs(l) < .95 + r && (sp > .4 || !p.live)) {
             const side = l >= 0 ? 1 : -1, push = 2 + sp * .25;
             p.vx = car.vx * 1.05 + c * side * push; p.vz = car.vz * 1.05 - s * side * push; p.vy = Math.min(9, 1 + sp * .2);
-            this.hits++; if (!p.moved) { p.moved = true; this.onHit?.(p); }
+            if (car === me) this.hits++; if (!p.moved) { p.moved = true; this.onHit?.(p, car === me); }
             p.wx = (Math.random() - .5) * sp * .7; p.wz = (Math.random() - .5) * sp * .7; p.wy = (Math.random() - .5) * 6; p.live = true;
             if (sp <= .4) { p.x += c * side * .05; p.z -= s * side * .05; }
           }
+        }
         }
         if (!p.live) continue;
         p.vy -= 26 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rx += p.wx * dt; p.rz += p.wz * dt; p.yaw += p.wy * dt;

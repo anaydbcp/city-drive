@@ -1,19 +1,22 @@
 // Courier work: pick a parcel up at one place, set it down at another. No rendering, so it can be tested in node.
 import { pointOn, LANE } from './traffic.js';
 import { RISE } from './network.js';
+import { World } from './shared.js';
 
 export const PAD = 6.3, REACH = 8.6;                       // the painted circle, and how close to its middle the car has to be
-const TRIPS = [[420, 800], [800, 1300], [1300, 2100]];     // one short, one middling and one long job are always on offer
 const STEP = 4;                                            // metres between the points of the trail
 export const levelOf = y => Math.round(y / RISE);
 
 export class Courier {
   /** clear(x, z, y): height of open air above a spot. */
   constructor(traffic, { random = Math.random, clear = () => 99 } = {}) {
-    Object.assign(this, { tr: traffic, random, offers: [], job: null, target: null, trail: null, inside: null, off: 0, think: 0, done: 0, used: [], onPick: null, onDrop: null });
+    Object.assign(this, { tr: traffic, random, offers: [], job: null, target: null, trail: null, inside: null, off: 0, think: 0, restock: 0, done: 0, rivals: [], known: [], onPick: null, onDrop: null });
     // Long enough straights, away from junctions, with open sky above
     const seen = new Set(); this.places = traffic.links.filter(l => l.len > 14 && traffic.kerb(l) && ![...l.next, ...l.prev].some(n => n.junction) && !seen.has(l.piece) && seen.add(l.piece)).map(l => this.site(l)).filter(s => clear(s.x, s.z, s.y + 1.5) > 14);
+    this.world = this.alone = new World(this.table(), { random });   // whoever hands out the parcels; null while the server does
   }
+  /** Every place as the server knows it: position and level. */
+  table() { return this.places.map(p => [+p.x.toFixed(1), +p.y.toFixed(1), +p.z.toFixed(1), p.level]); }
   /** The middle of the road, so that it makes no difference which way the car comes or stands. */
   site(link) {
     const s = link.len / 2, p = pointOn(link, s, {}), n = Math.hypot(p.dx, p.dz), ux = p.dx / n, uz = p.dz / n;
@@ -30,42 +33,35 @@ export class Courier {
     return far;
   }
   /** How far it is by road from a lane to a site. */
-  toGo(at, site) { site.field ??= this.spread(site.lanes.map(l => [l, site.s]), true); return site.lanes.includes(at.link) && at.s <= site.s + 2 ? site.s - at.s : at.link.len - at.s + Math.min(1e9, ...at.link.next.map(n => site.field.get(n) ?? 1e9)); }
-  static metres(far, site) { return Math.min(...site.lanes.map(l => (far.get(l) ?? 1e9) + site.s)); }
+  toGo(at, site) { if (!site.field) { site.field = this.spread(site.lanes.map(l => [l, site.s]), true); this.known.push(site); for (let i = 0; this.known.length > 16 && i < this.known.length;) { const old = this.known[i]; if (old === this.target || old === this.job?.to) { i++; continue; } old.field = null; this.known.splice(i, 1); } } return site.lanes.includes(at.link) && at.s <= site.s + 2 ? site.s - at.s : at.link.len - at.s + Math.min(1e9, ...at.link.next.map(n => site.field.get(n) ?? 1e9)); }
 
-  // ---- what is on offer
-  /** A place within reach, on whichever level has been used least so far. */
-  pick(far, lo, hi, taken, not = []) {
-    const ok = this.places.filter(p => { const d = Courier.metres(far, p); return d >= lo && d <= hi && !taken.some(t => Math.hypot(t.x - p.x, t.z - p.z) < 100 && Math.abs(t.y - p.y) < 20); }); if (!ok.length) return null;
-    let levels = [...new Set(ok.map(p => p.level))]; if (levels.some(l => !not.includes(l))) levels = levels.filter(l => !not.includes(l)); const least = Math.min(...levels.map(l => this.used[l] || 0)); levels = levels.filter(l => (this.used[l] || 0) === least);
-    const level = levels[Math.floor(this.random() * levels.length)], here = ok.filter(p => p.level === level); this.used[level] = least + 1; return { ...here[Math.floor(this.random() * here.length)] };
+  // ---- what is on offer: the same parcels for everybody, all over the city
+  /** list: [id, from, to] of the parcels waiting; gone: ids taken by somebody. Without `gone` the list replaces everything. */
+  stock(list, gone = null) {
+    const { places } = this, had = new Map(gone ? this.offers.map(o => [o.id, o]) : []); for (const id of gone || []) had.delete(id); for (const [id, a, b] of list) if (places[a] && places[b] && !had.has(id)) had.set(id, { id, from: places[a], to: places[b] });
+    for (const o of this.offers) this.reserve(o.from, false); this.offers = [...had.values()]; for (const o of this.offers) this.reserve(o.from, true); if (this.job) this.reserve(this.job.to, true); if (!this.job && !this.offers.some(o => o.from === this.target)) this.target = this.trail = null;
   }
-  /** Three parcels waiting on three different levels, the first of them close by. Each goes to another level than it came from. */
-  refill(me) {
-    const at = this.tr.laneAt(me.x, me.y, me.z, 60, me.yaw), far = this.spread(at ? [[at.link, at.s]] : this.places[0].lanes.map(l => [l, 1])), spots = [{ x: me.x, y: me.y, z: me.z }]; this.clearOffers();
-    for (const [i, [lo, hi]] of [[90, 450], [250, 1000], [400, 1600]].entries()) {
-      const levels = this.offers.map(o => o.from.level), from = this.pick(far, lo, hi, spots, levels) || this.pick(far, 60, 3000, [], levels); if (!from) continue; spots.push(from);
-      const [a, b] = TRIPS[(i + this.done) % 3], road = this.spread(from.lanes.map(l => [l, from.s])), to = this.pick(road, a, b, [], [from.level]) || this.pick(road, 300, 4000, [], [from.level]); if (!to) continue;
-      const metres = Courier.metres(road, to); this.offers.push({ from, to, metres }); this.reserve(from, true);
-    }
-  }
+  refill(me) { this.restock = 1; if (this.world.fill([{ x: me.x, y: me.y, z: me.z, job: this.job ? this.places.indexOf(this.job.to) : null }])) this.stock(this.world.list(), []); }
   /** Nobody else pulls in where a parcel is waiting. */
   reserve(site, on) { for (const l of site.lanes) l.taken = on; }
-  clearOffers() { for (const o of this.offers) this.reserve(o.from, false); this.offers = []; }
-  /** After an arrest: the parcel is gone and new ones turn up. */
-  reset(me) { if (this.job) this.reserve(this.job.to, false); this.job = this.target = this.trail = this.inside = null; this.refill(me); }
+  /** After an arrest, or when somebody else was quicker: the parcel is gone. */
+  reset() { if (this.job) this.reserve(this.job.to, false); this.job = this.target = this.trail = this.inside = null; this.think = 0; }
+  /** The nearest few parcels as the crow flies. Those that another player is much closer to are left for them. */
+  handy(me) {
+    const d = (s, q) => Math.hypot(s.x - q.x, (s.y - q.y) * 3, s.z - q.z); return this.offers.map(o => { const mine = d(o.from, me); return { o, d: mine, k: this.rivals.some(r => d(o.from, r) < mine * .7) ? 1.8 : 1 }; }).sort((a, b) => a.d * a.k - b.d * b.k).slice(0, 5);
+  }
 
   sites() { return this.job ? [this.job.to] : this.offers.map(o => o.from); }
   lane(me, max) { const v = Math.hypot(me.vx, me.vz); return this.tr.laneAt(me.x, me.y, me.z, max, v > 3 ? Math.atan2(me.vx, me.vz) : me.yaw); }
   static inside(site, me) { return Math.abs(me.y - site.y) < 2.5 && Math.hypot(me.x - site.x, me.z - site.z) < REACH; }
   /** Driving into the circle is enough, at any speed. */
   step(dt, me) {
-    if (!this.offers.length && !this.job) this.refill(me);
-    const at = this.inside = this.sites().find(s => Courier.inside(s, me)) || null; if (at) { if (this.job) this.drop(me); else this.take(this.offers.find(o => o.from === at)); }
+    if (this.world && (this.restock -= dt) <= 0) this.refill(me);
+    const at = this.inside = this.sites().find(s => Courier.inside(s, me)) || null; if (at) { if (this.job) this.drop(); else this.take(this.offers.find(o => o.from === at)); }
     if ((this.think -= dt) <= 0) { this.think = .1; this.guide(me, .1); }
   }
-  take(o) { this.clearOffers(); this.job = o; this.reserve(o.to, true); this.target = this.trail = null; this.think = 0; this.onPick?.(o); }
-  drop(me) { const o = this.job; this.reserve(o.to, false); this.job = this.target = this.trail = null; this.think = 0; this.done++; this.onDrop?.(o); this.refill(me); }
+  take(o) { this.world?.take(o.id); this.restock = 0; this.stock([], [o.id]); this.job = o; this.reserve(o.to, true); this.target = this.trail = null; this.think = 0; this.onPick?.(o); }
+  drop() { const o = this.job; this.reset(); this.restock = 0; this.done++; this.onDrop?.(o); }
 
   // ---- showing the way
   /** Keep a trail of points along the lanes to the target, and know how far along it the player is. */
@@ -75,7 +71,8 @@ export class Courier {
       T.at = k; const p = T.pts[k], v = Math.hypot(me.vx, me.vz); this.off = kd > 81 || v > 3 && (me.vx * p.ux + me.vz * p.uz) / v < -.3 ? this.off + dt : 0; lost = this.off > .4;
     }
     if (!this.job && this.offers.length) {   // the nearest parcel, without changing its mind at every corner
-      if (lost || (this.compare = (this.compare || 0) - dt) <= 0) { this.compare = 2; const a = this.lane(me, 14); if (a) { const d = new Map(this.offers.map(o => [o.from, this.toGo(a, o.from)])), best = [...d].sort((p, q) => p[1] - q[1])[0]; if (!d.has(this.target) || best[1] < d.get(this.target) * .65) { if (this.target !== best[0]) lost = true; this.target = best[0]; } } }
+      if (lost || (this.compare = (this.compare || 0) - dt) <= 0) { this.compare = 2; const a = this.lane(me, 14); if (a) { const near = this.handy(me), known = near.filter(n => n.o.from.field), next = near.find(n => !n.o.from.field); if (next && (!this.target || known.length)) { known.push(next); if (known.length < near.length) this.compare = .15; }   // working out the way to a place takes a moment: one at a time
+        if (this.target && !known.some(n => n.o.from === this.target)) known.push({ o: { from: this.target }, k: 1 }); const d = new Map(known.map(n => [n.o.from, this.toGo(a, n.o.from) * n.k])), best = [...d].sort((p, q) => p[1] - q[1])[0]; if (best && (!d.has(this.target) || best[1] < d.get(this.target) * .65)) { if (this.target !== best[0]) lost = true; this.target = best[0]; } } }
     } else if (this.job && this.target !== this.job.to) { this.target = this.job.to; lost = true; }
     if (!lost || !this.target) return; const a = this.lane(me, 14); if (!a) { if (this.off > 1.5) this.trail = null; return; } this.off = 0; this.trail = this.lay(a, this.target);
   }

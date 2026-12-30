@@ -73,7 +73,7 @@ export class Life {
   step(dt, me, eye) {
     this.t += dt; this.me = me; this.eye = eye; const night = this.sky.night, S = this.services; this.glow.begin(); for (const e of S.events.splice(0)) this.handle(e);
     for (const q of this.later) if ((q.t -= dt) <= 0) q.act(); this.later = this.later.filter(q => q.t > 0);
-    for (const c of [...this.traffic.cars, ...this.traffic.parked]) {
+    for (const c of [...this.traffic.cars, ...this.traffic.guests, ...this.traffic.parked]) {
       if (c.burn > 0 && c.state !== 'tow') { const [x, z] = this.spot(c, 0, c.half * .55); this.flames(x, c.y + 1.3, z, c.burn, .55, dt); } if (c.wreck && !c.burn && R() < dt * 5 || c.steam && c.link && (c.parked || R() < .6) && R() < dt * 12) { const [x, z] = this.spot(c, 0, c.half * .7); const g = c.steam ? .95 : .42; this.dust.add({ x: x + between(-.3, .3), y: c.y + 1.1, z: z + between(-.3, .3), vx: between(-.2, .5), vy: between(1.1, 2), vz: between(-.3, .3), size: between(.35, .7), grow: .8, r: g, gr: g, b: g + .04, a: .32, life: between(.9, 1.7), drag: .4 }); } if (c.spray) this.hose(c, dt);
     }
     for (const i of S.incidents) if (i.kind === 'fire' && i.burn > 0) this.flames(i.x, i.top + .2, i.z, i.burn, Math.min(4.5, (i.site.x1 - i.site.x0) / 3), dt);
@@ -83,6 +83,6 @@ export class Life {
     let n = 0; for (const c of this.traffic.cars) if (c.ice && n < 6 && c.role === 'van') { this.M.makeRotationY(c.yaw).setPosition(c.x, c.y + 1.95, c.z); this.ice.setMatrixAt(n++, this.M); if (c.chore?.kind === 'ice' && c.parked) this.sound.jingle(c, eye); } this.ice.count = n; this.ice.instanceMatrix.needsUpdate = true;
     for (const c of this.traffic.cars) if (c.reversing) this.sound.beep(c.x, c.z, eye);
     for (const t of this.trains.list) { const q = t.cars[0]?.mesh.matrix.elements, k = q && { x: q[12], z: q[14] }; if (k && t.v > 4 && Math.hypot(k.x - me.x, k.z - me.z) < 75) this.sound.train(k.x, k.z, eye, t.freight); }
-    this.glow.end(); this.sound.ambience({ water: [...this.geysers, ...this.traffic.cars.filter(c => c.spray)], fire: [...S.incidents.filter(i => i.kind === 'fire' && i.burn > 0), ...this.traffic.cars.filter(c => c.burn > 0)], heli: this.heli.on > 0 ? this.heli.root.position : null, sirens: this.traffic.cars.filter(c => c.siren && c.role !== 'truck-flat') }, eye, this.t);
+    this.glow.end(); this.sound.ambience({ water: [...this.geysers, ...this.traffic.cars.filter(c => c.spray)], fire: [...S.incidents.filter(i => i.kind === 'fire' && i.burn > 0), ...this.traffic.cars.filter(c => c.burn > 0)], heli: this.heli.on > 0 ? this.heli.root.position : null, sirens: [...this.traffic.cars, ...this.traffic.guests].filter(c => c.siren && c.role !== 'truck-flat') }, eye, this.t);
   }
 }

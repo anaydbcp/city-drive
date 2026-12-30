@@ -44,7 +44,8 @@ export class TrafficView {
       fragmentShader: 'varying vec2 u;varying float f;uniform float k;void main(){float x=(u.x-.5)*2.,y=u.y;float w=.34+y*.6;float a=exp(-pow(abs(x)/w,2.)*2.6)*smoothstep(0.,.16,1.-y)*smoothstep(0.,.1,y)*(1.-y*.72);gl_FragColor=vec4(vec3(1.,.9,.72)*a*.20*k*f,1.);}' });
     this.beams = new THREE.InstancedMesh(g, this.beamMat, max); this.beams.frustumCulled = false; this.beams.renderOrder = 3; scene.add(this.beams);
   }
-  update(cars, time, dt, eye, night) {
+  /** players: other people's cars, which throw a pool of light as well. */
+  update(cars, time, dt, eye, night, players = []) {
     const { M, W, A, E, Q, P, S, v, glow } = this; for (const s of this.sets) s.n = 0; glow.begin(); let nb = 0, ns = 0;
     for (const c of cars) {
       const k = this.kinds[c.type], s = this.sets[c.type], d = Math.hypot(c.x - eye.x, c.z - eye.z); if (d > 420 || s.n >= s.max) continue;
@@ -61,6 +62,7 @@ export class TrafficView {
       if (bar) { const f = (time * 2.6 + c.id * .31) % 1, left = f < .5, blink = (f * 6) % 1 < .62 ? 1 : .15; for (const [i, x] of [-1, 1].entries()) if (bar.amber || (i === 0) === left) { const q = bar.amber ? [2.6, 1.3, .1] : (bar.red ? 0 : i) ? [.25, .5, 3.2] : [3.2, .2, .15], z = bar.z + (bar.amber && left ? .15 : 0); for (const u of [x * bar.x, x * bar.x * .55]) put(u, b.max.y + .02, z, q[0] * blink, q[1] * blink, q[2] * blink, 2.2); put(x * bar.x, b.max.y + .06, z, q[0] * blink * .5, q[1] * blink * .5, q[2] * blink * .5, bar.amber ? 3 : 4.5); if (ns < 24) { v.set(x * 1.6, 0, 0).applyMatrix4(M); this.splash.setMatrixAt(ns, W.makeTranslation(v.x, c.y + .14, v.z)); this.splash.setColorAt(ns++, this.sc.setRGB(q[0] * blink * .5, q[1] * blink * .5, q[2] * blink * .5).multiplyScalar(bar.amber ? .45 : 1)); } } }
       if (on > .05 && d < 320 && nb < this.beams.instanceMatrix.count) { this.beams.setMatrixAt(nb++, W.compose(P, Q, v.set(1, 1, 1))); }
     }
+    if (night > .05) for (const o of players) if (nb < this.beams.instanceMatrix.count && Math.hypot(o.x - eye.x, o.z - eye.z) < 320) this.beams.setMatrixAt(nb++, W.compose(P.set(o.x, o.y, o.z), Q.setFromEuler(E.set(o.pitch, o.yaw, o.roll)), v.set(1, 1, 1)));
     for (const s of this.sets) s.lamp.needsUpdate = true; for (const s of this.sets) for (const m of [s.body, ...s.wheels]) { m.count = s.n; m.instanceMatrix.needsUpdate = true; }
     this.beams.count = nb; this.beams.instanceMatrix.needsUpdate = true; this.beams.visible = night > .05; this.splash.count = ns; this.splash.instanceMatrix.needsUpdate = this.splash.instanceColor.needsUpdate = true; glow.end();
     if (this.roll.size > 400) { const ids = new Set(cars.map(c => c.id)); for (const i of this.roll.keys()) if (!ids.has(i)) this.roll.delete(i); }

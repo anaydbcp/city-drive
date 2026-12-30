@@ -73,7 +73,13 @@ export class Sky {
     this.u.bake.value = 0; this.angle = keep; scene.add(this.dome, L, L.target, new THREE.HemisphereLight(0xdfe6ff, 0xb5a79a, 0.6)); this.apply();
     this.x = new THREE.Vector3(); this.y = new THREE.Vector3(); this.p = new THREE.Vector3();
   }
-  update(dt) { const e = this.dir.y; this.angle = (this.angle + dt * 2 * Math.PI / CYCLE * (e < -.35 ? 1.5 : Math.abs(e - .05) < .22 ? .55 : 1.1)) % (2 * Math.PI); this.u.t.value += dt; this.apply(); }
+  pace(e) { return 2 * Math.PI / CYCLE * (e < -.35 ? 1.5 : Math.abs(e - .05) < .22 ? .55 : 1.1); }
+  /** clock: seconds on the city's clock, when it is shared with others; the same hour for everybody. */
+  update(dt, clock = null) { this.angle = clock === null ? (this.angle + dt * this.pace(this.dir.y)) % (2 * Math.PI) : this.hour(clock); this.u.t.value += dt; this.apply(); }
+  hour(clock) {
+    if (!this.day) { const keep = this.angle, day = this.day = [], step = .5; let a = 0; for (; a < 2 * Math.PI; a += step * this.pace(this.dir.y)) { day.push(a); this.angle = a; this.apply(); } day.push(2 * Math.PI); this.angle = keep; this.apply(); }
+    const n = this.day.length - 1, t = (clock * 2 % n + n) % n, i = Math.floor(t); return this.day[i] + (this.day[i + 1] - this.day[i]) * (t - i);
+  }
   apply() {
     const a = this.angle, d = this.dir.set(-Math.cos(a) * .86, Math.sin(a) * .82, -Math.cos(a) * -.42 - .30 * Math.abs(Math.sin(a)) + .62 * Math.max(0, Math.sin(a))).normalize(), e = d.y, S = THREE.MathUtils.smoothstep;
     let i = 0; while (i < LOOKS.length - 2 && e > LOOKS[i + 1][0]) i++;

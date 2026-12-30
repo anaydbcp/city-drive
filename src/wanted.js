@@ -1,6 +1,8 @@
 // The player's money. Everything they break takes some away, below zero it is debt, and a delivery clears it.
 // No rendering, so it can be tested in node.
 
+import { IDLE } from './shared.js';
+
 const MODEL = { taxi: ['Taxi', 1], van: ['Van', 1], sedan: ['Car', 1], suv: ['Car', 1.1], 'suv-luxury': ['Luxury car', 1.8], 'hatchback-sports': ['Sports car', 1.6], truck: ['Truck', 1.1], delivery: ['Delivery van', 1.2], 'delivery-flat': ['Truck', 1.1], police: ['Police car', 2.2], 'garbage-truck': ['Garbage truck', 1.6], ambulance: ['Ambulance', 2.6], firetruck: ['Fire engine', 2.8], 'truck-flat': ['Tow truck', 1.4] };
 const PROP = { 'custom/hydrant': ['Hydrant', 900], 'custom/bin': ['Bin', 90], 'cars/cone': ['Cone', 30], 'cars/box': ['Crate', 60], 'roads/construction-barrier': ['Barrier', 180], 'roads/construction-light': ['Warning light', 240] };
 const round = n => Math.max(10, Math.round(n / 10) * 10);
@@ -9,15 +11,18 @@ export class Wanted {
   /** report(amount, victim) is told about every charge, so the police can react if one of them saw it. */
   constructor(report = () => {}) { this.report = report; this.clear(); }
   get debt() { return Math.max(0, -this.money); }
-  clear() { this.money = this.time = this.parcels = this.total = 0; this.going = false; this.t = 0; this.last = new Map(); this.log = {}; this.rubs = new Map(); }
-  /** The run is timed from the moment the player sets off until they are caught. */
-  tick(dt, moving) { this.t += dt; if (this.frozen) return; this.going ||= moving; if (this.going) this.time += dt; }
+  // `own` is what this player alone has broken since their last delivery. It is what the police go by, and it is never shown
+  clear() { this.money = this.time = this.parcels = this.total = this.own = 0; this.still = 1e9; this.t = 0; this.last = new Map(); this.log = {}; this.rubs = new Map(); }
+  /** The run is timed from the moment the player sets off until they are caught. Standing about does not count. */
+  tick(dt, moving) { this.t += dt; if (this.frozen || this.shared) return; this.still = moving ? 0 : this.still + dt; if (this.still < IDLE) this.time += dt; }
+  /** Playing together: the counters belong to everybody. */
+  follow(c) { if (this.frozen) return; this.shared = true; this.money = c.money; this.total = c.total; this.parcels = c.parcels; this.time = c.time; }
   charge(label, amount, victim = null, told = amount) {
-    if (this.frozen || !(amount > 0)) return 0; this.money -= amount; this.total += amount; this.log[label] = (this.log[label] || 0) + 1;
+    if (this.frozen || !(amount > 0)) return 0; this.money -= amount; this.total += amount; this.own += amount; this.log[label] = (this.log[label] || 0) + 1; this.onCharge?.(amount);
     this.report(told, victim); return amount;
   }
   /** A delivery wipes out whatever is owed. */
-  settle() { if (this.frozen) return; this.parcels++; this.money = 0; this.rubs.clear(); this.report(0); }
+  settle() { if (this.frozen) return; this.parcels++; this.money = this.own = 0; this.rubs.clear(); this.report(0); }
   /** One knock is one charge, even if the bodies stay in contact for a few frames. */
   fresh(key, gap) { if (this.t - (this.last.get(key) ?? -9) < gap) return false; this.last.set(key, this.t); if (this.last.size > 300) this.last.clear(); return true; }
 

@@ -36,7 +36,7 @@ export class CourierView {
   constructor(scene, city, car, dust) {
     this.city = city; this.car = car; this.dust = dust; this.t = 0; this.fly = null; const part = models.get('cars/box')[0], mat = material('cars', part.slot).clone(); mat.emissive = new THREE.Color(0xffffff); mat.emissiveMap = mat.map; mat.emissiveIntensity = .3; lit(mat);
     const ghost = lit(new THREE.MeshStandardMaterial({ color: 0x2fe07a, emissive: 0x18b85a, emissiveIntensity: .8, roughness: .5, transparent: true, opacity: .72 }));
-    this.markers = Array.from({ length: 3 }, () => new Marker(scene, { geometry: part.geometry, material: mat }, ghost)); this.slots = this.markers.map(() => ({ site: null, k: 0 }));
+    this.markers = Array.from({ length: 8 }, () => new Marker(scene, { geometry: part.geometry, material: mat }, ghost)); this.slots = this.markers.map(() => ({ site: null, k: 0 }));
     this.roof = new THREE.Mesh(part.geometry, mat); this.loose = new THREE.Mesh(part.geometry, mat); for (const m of [this.roof, this.loose]) { m.castShadow = m.receiveShadow = true; m.visible = false; } this.roof.position.set(...ROOF); this.roof.scale.setScalar(CRATE); car.body.add(this.roof); scene.add(this.loose);
     // The trail: arrowheads painted on the road
     const g = new THREE.InstancedBufferGeometry(), w = 1.15, a = .95, b = .86; g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, a, w, 0, 0, w, 0, -b, 0, 0, a, w, 0, -b, 0, 0, a - b, 0, 0, a, -w, 0, -b, -w, 0, 0, 0, 0, a, 0, 0, a - b, -w, 0, -b], 3));
@@ -53,7 +53,7 @@ export class CourierView {
   clear() { this.fly = null; this.roof.visible = this.loose.visible = false; for (const s of this.slots) s.k = 0; }
   glitter(site) { const r = Math.random; for (let i = 0; i < 46; i++) { const a = r() * 6.28, d = .4 + r() * 2.4, gold = r() < .5; this.dust.add({ x: site.x + Math.cos(a) * d, y: site.y + .3 + r() * 1.2, z: site.z + Math.sin(a) * d, vx: Math.cos(a) * 1.4, vy: 3 + r() * 5, vz: Math.sin(a) * 1.4, g: 5, drag: 1.2, size: .12 + r() * .14, r: gold ? 3 : .5, gr: gold ? 1.9 : 3, b: gold ? .3 : 1.2, a: 1, glow: 1, life: .8 + r() * .9 }); } }
   update(work, me, dt, eye) {
-    const t = this.t += dt, open = work.job ? [{ site: work.job.to, kind: 'drop' }] : work.offers.map(o => ({ site: o.from, kind: 'pick' }));
+    const t = this.t += dt, open = work.job ? [{ site: work.job.to, kind: 'drop' }] : work.offers.map(o => [Math.hypot(o.from.x - eye.x, (o.from.y - eye.y) * 2, o.from.z - eye.z), o.from]).filter(o => o[0] < 420).sort((a, b) => a[0] - b[0]).slice(0, this.slots.length).map(o => ({ site: o[1], kind: 'pick' }));   // the city is full of parcels: show the nearest
     // Each marker keeps its place until it has faded out
     for (const s of this.slots) { const o = open.find(o => o.site === s.site); s.want = o ? 1 : 0; if (s.k <= .01 && !o) s.site = null; } for (const o of open) if (!this.slots.some(s => s.site === o.site)) { const s = this.slots.find(s => !s.site); if (s) { Object.assign(s, { ...o, k: 0, want: 1 }); } }
     this.slots.forEach((s, i) => { const m = this.markers[i]; if (!s.site) { m.show(0); return; } s.k += (s.want - s.k) * (1 - Math.exp(-(s.want ? 5 : 9) * dt)); m.update(s.site, s.kind, !!s.want, s.k, t, work.inside === s.site, eye); });

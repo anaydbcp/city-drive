@@ -39,6 +39,11 @@ export class Trains {
       t.v += Math.max(-3.2 * dt, Math.min(1.5 * dt, target - t.v)); t.v = Math.max(0, t.v); t.s = (t.s + t.v * dt) % line.len;
     }
   }
+  /** Where every train is, for the others in the city, and the other way round. */
+  tell() { return this.list.map(t => [+t.s.toFixed(2), +t.v.toFixed(2), +t.wait.toFixed(2), t.line.stations.indexOf(t.done)]); }
+  hear(list, late = 0) {
+    if (list.length !== this.list.length) return; this.list.forEach((t, i) => { const [s, v, wait, done] = list[i], L = t.line.len; if (![s, v, wait].every(Number.isFinite)) return; let d = (s - t.s + (v > 0 ? v * late : 0)) % L; if (d > L / 2) d -= L; if (d < -L / 2) d += L; t.s = ((t.s + (Math.abs(d) > 12 ? d : d * .25)) % L + L) % L; t.v = v; t.wait = wait; t.done = t.line.stations[done] || null; });
+  }
   /** Place every vehicle on its two bogies. */
   update(glow, night) {
     for (const t of this.list) t.cars.forEach((c, i) => {
