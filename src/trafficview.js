@@ -72,7 +72,7 @@ export class TrafficView {
 /** Working traffic-light lenses. */
 export class SignalView {
   constructor(scene, signals) {
-    this.signals = signals; const g = new THREE.SphereGeometry(1, 12, 8), n = signals.length * 3; this.mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ fog: true }), n); this.mesh.frustumCulled = false;
+    this.signals = signals; const g = new THREE.SphereGeometry(1, 10, 6), n = signals.length * 3; this.mesh = new THREE.InstancedMesh(g, new THREE.MeshBasicMaterial({ fog: true }), n); this.mesh.frustumCulled = false;
     const M = new THREE.Matrix4(), c = new THREE.Color(0); signals.forEach((s, i) => s.lens.forEach((p, q) => { M.makeScale(s.r, s.r, s.r).setPosition(...p); this.mesh.setMatrixAt(i * 3 + q, M); this.mesh.setColorAt(i * 3 + q, c); }));
     this.state = signals.map(() => ''); this.glow = new Glow(scene, 260); this.c = c; scene.add(this.mesh);
   }

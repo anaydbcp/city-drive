@@ -693,8 +693,8 @@ export function buildCity(scene) {
 
   const water = (x, z) => !onLand(x / T + CX, z / T + CZ);
   const boats = buildHarbours({ scene, inst, block, place, M, V, Q, UP, solid, lamps, bulbs, rnd, pick, between, bounds: bb, flatMat, glassMat, stripMat, colours: { CONCRETE, DARK, CREAM, RED }, WATER, water, rails, roadAt, piers, tree, B, flowAt });
-  inst.build(scene); bakeLamps(lamps); bakeSky(net);
-  return { flowAt, parkedCars, zoneAt, roadAt, built, spots: inst.spots, columns, piers, lines, boats, net, lanes, ground, ceiling, solid, decksClear, smoke, mills, props, bulbs, lamps, signals, cull: p => inst.cull(p), buildProps: () => createProps(scene, props, ground), stats: { buildings: built.length, trees: nTrees, colliders: solid.count, lamps: lamps.length, signals: signals.length, bridges, landings, stairs, towers: towers.length, homes, stops: stopsN, hoods: Object.fromEntries('DSHW'.split('').map(k => [k, seeds.filter(q => q.kind === k).length])) } };
+  let loose = null; inst.build(scene); bakeLamps(lamps); bakeSky(net);
+  return { flowAt, parkedCars, zoneAt, roadAt, built, spots: inst.spots, columns, piers, lines, boats, net, lanes, ground, ceiling, solid, decksClear, smoke, mills, props, bulbs, lamps, signals, cull: p => { inst.cull(p); loose?.near(p); }, buildProps: () => loose = createProps(scene, props, ground), stats: { buildings: built.length, trees: nTrees, colliders: solid.count, lamps: lamps.length, signals: signals.length, bridges, landings, stairs, towers: towers.length, homes, stops: stopsN, hoods: Object.fromEntries('DSHW'.split('').map(k => [k, seeds.filter(q => q.kind === k).length])) } };
 }
 
 // Separate the rotor from the tower by finding connected pieces of the mesh.
@@ -762,16 +762,21 @@ function createProps(scene, list, ground) {
   for (const [id, items] of byId) {
     const part = models.get(id)[0], mesh = new THREE.InstancedMesh(part.geometry, part.material || material(id.split('/')[0], part.slot), items.length), b = bounds(id);
     mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false; scene.add(mesh);
-    items.forEach((p, i) => { Object.assign(p, { i, mesh, r: Math.max(b.max.x, b.max.z) * p.s, h: b.max.y * p.s, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0, wx: 0, wy: 0, wz: 0, live: false, home: [p.x, p.y, p.z, p.yaw] }); write(p); });
+    items.forEach((p, i) => { Object.assign(p, { i, slot: -1, mesh, r: Math.max(b.max.x, b.max.z) * p.s, h: b.max.y * p.s, vx: 0, vy: 0, vz: 0, rx: 0, rz: 0, wx: 0, wy: 0, wz: 0, live: false, home: [p.x, p.y, p.z, p.yaw] }); }); mesh.count = 0;
     sets.push(...items);
   }
+  const RANGE = 230, seen = V(0, 0, 0); let stale = true;   // they are small: only those close to the camera are drawn at all
+  const close = p => Math.hypot(p.x - seen.x, p.y - seen.y, p.z - seen.z) < RANGE;
   function write(p) {
+    if (p.slot < 0) { stale ||= close(p); return; }
     // Tip about the base but keep the lowest point on the ground
     const tilt = Math.min(1, Math.hypot(Math.sin(p.rx), Math.sin(p.rz)));
-    M.compose(V(p.x, p.y + tilt * p.r * .8, p.z), Q.setFromEuler(E.set(p.rx, p.yaw, p.rz, 'YXZ')), V(p.s, p.s, p.s)); p.mesh.setMatrixAt(p.i, M); p.mesh.instanceMatrix.needsUpdate = true;
+    M.compose(V(p.x, p.y + tilt * p.r * .8, p.z), Q.setFromEuler(E.set(p.rx, p.yaw, p.rz, 'YXZ')), V(p.s, p.s, p.s)); p.mesh.setMatrixAt(p.slot, M); p.mesh.instanceMatrix.needsUpdate = true;
   }
+  /** Draw what is near this spot. Worked out again after every few metres. */
+  function near(at) { if (!stale && seen.distanceToSquared(at) < 200) return; seen.copy(at); stale = false; for (const items of byId.values()) { let n = 0; for (const p of items) { p.slot = close(p) ? n++ : -1; if (p.slot >= 0) write(p); } items[0].mesh.count = n; items[0].mesh.visible = n > 0; } }
   return {
-    items: sets, hits: 0, onHit: null, write,
+    items: sets, hits: 0, onHit: null, write, near,
     /** me: the player's car; others: anybody else's that may knock things over. */
     step(me, dt, others = []) {
       const all = [me, ...others].map(car => ({ car, s: Math.sin(car.yaw), c: Math.cos(car.yaw), sp: Math.hypot(car.vx, car.vz) }));
