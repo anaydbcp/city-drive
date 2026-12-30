@@ -11,7 +11,7 @@ import { Bill } from './bill.js';
 import { Stats } from './stats.js';
 import { Mirror } from './mirror.js';
 import { Net } from './net.js';
-import { Others } from './others.js';
+import { Others, outline, PAINT } from './others.js';
 import { Race } from './race.js';
 import { RaceView } from './raceview.js';
 import { Courier } from './courier.js';
@@ -36,7 +36,7 @@ kinds.forEach((k, i) => Object.assign(k, { role: FLEET[i][1], weight: FLEET[i][2
 const sky = new Sky(renderer, scene), waterTime = createWater(scene, -2.6);
 const city = buildCity(scene), props = city.buildProps();
 const car = new CarPhysics(city.ground, city.solid, wx(5), wz(21) + 0.15 * T, Math.PI / 2);
-const model = await createCarModel(); model.root.traverse(o => { if (o.isMesh) o.renderOrder = 1.8; }); scene.add(model.root);   // after the outlines of other players
+const model = await createCarModel(PAINT, true); model.root.traverse(o => { if (o.isMesh) o.renderOrder = 1.8; }); outline(model); scene.add(model.root);   // after the outlines of other players
 const smoke = createSmoke(city.smoke), lampView = createLampView(scene, city.bulbs), signals = new SignalView(scene, city.signals);
 const skids = new Skids(scene), dust = new Particles(scene, city.ground), shake = new Shake(), sound = new Sound(), ownGlow = new Glow(scene, 72);
 const trains = new Trains(scene, city.lines), boats = new Boats(scene, city.boats.fleet, city.boats.level), trainGlow = new Glow(scene, 40);

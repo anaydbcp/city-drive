@@ -166,20 +166,20 @@ export class CarPhysics {
   }
 }
 
-/** The kit's red sports sedan, with separately moving wheels and body. */
-export async function createCarModel(colour = null) {
+/** The kit's sports sedan, with separately moving wheels and body. */
+export async function createCarModel(colour, own = false) {
   const src = await loadScene('cars/sedan-sports');
   const root = new THREE.Group(), body = new THREE.Group(), model = new THREE.Group();
   model.scale.setScalar(SCALE); root.add(model); model.add(body); root.rotation.order = 'YXZ';
   const paint = material('cars', 'colormap').clone();
   paint.roughness = 0.3; paint.envMapIntensity = 1.15;
-  lit(paint, { extra: s => {   // deepen the kit's coral red to a proper red; other palette colours pass through
-    if (colour) { s.uniforms.uPaint = { value: new THREE.Color(...colour) }; s.fragmentShader = 'uniform vec3 uPaint;\n' + s.fragmentShader; }
+  lit(paint, { extra: s => {   // repaint the kit's coral red; other palette colours pass through
+    { s.uniforms.uPaint = { value: new THREE.Color(...colour) }; s.fragmentShader = 'uniform vec3 uPaint;\n' + s.fragmentShader; }
     s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
-      diffuseColor.rgb = mix(diffuseColor.rgb, ${colour ? 'uPaint*(.25+.75*diffuseColor.r)' : 'vec3(diffuseColor.r * .86, diffuseColor.g * .18, diffuseColor.b * .4)'}, smoothstep(.4, .6, diffuseColor.r - diffuseColor.g));
-      diffuseColor.rgb *= mix(vec3(1.), vec3(.42, .5, .58), smoothstep(.55, .75, min(diffuseColor.r, diffuseColor.b)));   // tinted glass`); headlamps(s, colour ? 'uNight' : 'uHeadI/3.');
+      diffuseColor.rgb = mix(diffuseColor.rgb, uPaint*(.25+.75*diffuseColor.r), smoothstep(.4, .6, diffuseColor.r - diffuseColor.g));
+      diffuseColor.rgb *= mix(vec3(1.), vec3(.42, .5, .58), smoothstep(.55, .75, min(diffuseColor.r, diffuseColor.b)));   // tinted glass`); headlamps(s, own ? 'uHeadI/3.' : 'uNight');
   } });
-  if (colour) paint.customProgramCacheKey = () => 'another player';   // same code for every colour but the player's own
+  paint.customProgramCacheKey = () => own ? 'own car' : 'another player';
   const wheels = [], parts = [];
   src.traverse(o => { if (o.isMesh) parts.push(o); });
   for (const o of parts) {

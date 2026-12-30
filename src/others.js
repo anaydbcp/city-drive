@@ -1,10 +1,11 @@
-// The other players. They all drive the same car, in a colour nothing else in the city wears, with a white line round it, and a parcel on the roof
+// Everybody who plays drives the same car, in a colour nothing else in the city wears, with a white line round it, and a parcel on the roof
 // when they carry one. The outline shows through anything in the way and never gets too small to see, so friends can find each other.
 import * as THREE from 'three';
 import { models, material } from './assets.js';
 import { createCarModel } from './car.js';
 
-const PAINT = [1, .03, .5], FAR = 80;   // beyond this many metres the outline stops shrinking
+export const PAINT = [1, .03, .5];
+const WHITE = [.93, .95, 1], LINE = .0062, FAR = 80;   // beyond this many metres the outline stops shrinking
 /** One solid shape made of everything the car consists of, with rounded normals so that it can be swollen evenly. */
 function shapeOf(root) {
   root.updateMatrixWorld(true); const inv = root.matrixWorld.clone().invert(), m = new THREE.Matrix4(), v = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), pos = [], sum = new Map(), key = i => pos.slice(i, i + 3).map(n => Math.round(n * 200)).join();
@@ -13,15 +14,18 @@ function shapeOf(root) {
   const nor = []; for (let i = 0; i < pos.length; i += 3) { const s = v.copy(sum.get(key(i))).normalize(); nor.push(s.x, s.y, s.z); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3)); return g;
 }
-const flat = (colour, swell) => new THREE.ShaderMaterial({
-  depthTest: false, depthWrite: false, side: THREE.DoubleSide, uniforms: { c: { value: new THREE.Color(...colour) } },
+const flat = (colour, swell, through = true) => new THREE.ShaderMaterial({
+  depthTest: !through, depthWrite: false, side: THREE.DoubleSide, uniforms: { c: { value: new THREE.Color(...colour) } },
   vertexShader: `void main(){vec4 o=modelViewMatrix*vec4(0.,.6,0.,1.);float far=max(1.,length(o.xyz)/(${FAR.toFixed(1)}*projectionMatrix[1][1]*.6));
     vec4 v=modelViewMatrix*vec4(position,1.);v.xyz=o.xyz+(v.xyz-o.xyz)*far;vec4 p=projectionMatrix*v;vec2 n=normalize((modelViewMatrix*vec4(normal,0.)).xy+1e-5);
-    p.xy+=n*vec2(projectionMatrix[0][0]/projectionMatrix[1][1],1.)*${swell.toFixed(4)}*p.w;gl_Position=vec4(p.xy,0.,p.w);}`,   // no depth: it is drawn over the city, and the car itself then goes on top wherever it can be seen
+    p.xy+=n*vec2(projectionMatrix[0][0]/projectionMatrix[1][1],1.)*${swell.toFixed(4)}*p.w;gl_Position=${through ? 'vec4(p.xy,0.,p.w)' : 'p'};}`,   // no depth: it is drawn over the city, and the car itself then goes on top wherever it can be seen
   fragmentShader: 'uniform vec3 c;void main(){gl_FragColor=vec4(c,1.);}' });
 
+/** The white line for the player's own car, which has no need to be seen through walls. */
+export function outline(m) { const q = new THREE.Mesh(shapeOf(m.root), flat(WHITE, LINE, false)); q.frustumCulled = false; q.renderOrder = 1.7; m.root.add(q); }
+
 export class Others {
-  constructor(scene) { this.scene = scene; this.cars = new Map(); this.spare = []; this.v = new THREE.Vector3(); this.line = flat([.93, .95, 1], .0062); this.fill = flat([.9, .015, .36], 0); }
+  constructor(scene) { this.scene = scene; this.cars = new Map(); this.spare = []; this.v = new THREE.Vector3(); this.line = flat(WHITE, LINE); this.fill = flat([.9, .015, .36], 0); }
   async make() {
     const m = await createCarModel(PAINT), part = models.get('cars/box')[0]; this.shape ??= shapeOf(m.root); m.root.traverse(o => { if (o.isMesh) o.renderOrder = 1.6; });
     m.box = new THREE.Mesh(part.geometry, material('cars', part.slot)); m.box.castShadow = true; m.box.position.set(0, .93, -.08); m.box.scale.setScalar(.74); m.box.renderOrder = 1.6; m.body.add(m.box);
