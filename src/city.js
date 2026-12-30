@@ -525,7 +525,7 @@ export function buildCity(scene) {
   const steps = mergeGeometries(range(0, 15).map(i => new THREE.BoxGeometry(.9, (i + 1) * RISE / 16, 2.4).translate(-6.75 + i * .9, (i + 1) * RISE / 32, 0)));
   let stairs = 0;
   for (const [l, x, z] of plates) for (let d = 0; d < 4; d++) {
-    if (!solidAt(l, x + DX[d], z + DZ[d]) || (x * 7 + z * 11 + d) % 3 || stairs > 60) continue;
+    if (!solidAt(l, x + DX[d], z + DZ[d]) || (x * 7 + z * 11 + d) % 3 || stairs > 60 || roadAt(l + 1, x, z) || inSpiral(x, z)) continue;   // never under a road: the top steps would come up through it
     const X = wx(x) + DX[d] * (t - 1.55), Z = wz(z) + DZ[d] * (t - 1.55), w = d % 2 ? 7.3 : 1.3, h = d % 2 ? 1.3 : 7.3; const y = l * RISE + CURB;
     if (!cells(l, X - w - DX[d], Z - h - DZ[d], X + w - 1.5 * DX[d], Z + h - 1.5 * DZ[d], (o, q) => !(o[q] & 1) || true)) continue;
     const blocked = built.some(b => b.l === l && b.x0 < X + w && b.x1 > X - w && b.z0 < Z + h && b.z1 > Z - h); if (blocked) continue;
