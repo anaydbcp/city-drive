@@ -22,7 +22,7 @@ Pull up next to one and press E to race: you are both put on a starting line, an
 | WASD / arrow keys | Drive |
 | Space (hold) | Rear-view mirror |
 | E, next to another player | Race |
-| Escape | Switch between the new and the old way of driving |
+| Escape | Menu: volume, and the new or the old way of driving |
 
 ## Run it locally
 

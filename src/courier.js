@@ -8,11 +8,12 @@ const STEP = 4;                                            // metres between the
 export const levelOf = y => Math.round(y / RISE);
 
 export class Courier {
-  /** clear(x, z, y): height of open air above a spot. */
-  constructor(traffic, { random = Math.random, clear = () => 99 } = {}) {
+  /** clear(x, z, y): height of open air above a spot. list: the places the server knows (places.js), to be used in exactly that order, since it speaks of them by number. */
+  constructor(traffic, { random = Math.random, clear = () => 99, list = null } = {}) {
     Object.assign(this, { tr: traffic, random, offers: [], job: null, target: null, trail: null, inside: null, off: 0, think: 0, restock: 0, done: 0, rivals: [], known: [], course: null, onPick: null, onDrop: null });
     // Long enough straights, away from junctions, with open sky above
     const seen = new Set(); this.places = traffic.links.filter(l => l.len > 14 && traffic.kerb(l) && ![...l.next, ...l.prev].some(n => n.junction) && !seen.has(l.piece) && seen.add(l.piece)).map(l => this.site(l)).filter(s => clear(s.x, s.z, s.y + 1.5) > 14);
+    if (list) { const here = new Map(this.table().map((p, i) => [p.join(), this.places[i]])); this.places = list.map(p => here.get(p.join())); if (this.places.includes(undefined)) throw new Error('places.js does not match the city: make it again'); }
     this.world = this.alone = new World(this.table(), { random });   // whoever hands out the parcels; null while the server does
   }
   /** Every place as the server knows it: position and level. */

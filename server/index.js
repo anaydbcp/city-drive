@@ -1,7 +1,7 @@
 // The city's server: one Durable Object holds the world everybody drops into.
 // It keeps the shared counters and parcels, and passes cars along to whoever is close enough to see them.
 import { DurableObject } from 'cloudflare:workers';
-import { World, VERSION, ME, M } from '../src/shared.js';
+import { World, VERSION, ME, M, whereabouts } from '../src/shared.js';
 import { PLACES } from '../src/places.js';
 
 const FULL = 32, ROOMS = 4, NEAR = 460, FLUSH = 50, SAVE = 5000, QUIET = 12000, FRESH = 120000;
@@ -54,7 +54,7 @@ export class City extends DurableObject {
     if (data.length > 2000) return; let m; try { m = JSON.parse(data); } catch { return; } if (m && typeof m === 'object') this.said(q, m);
   }
   moved(q, b, now) {
-    const v = new DataView(b.buffer, b.byteOffset); q.p = { x: v.getInt16(1) / 40, y: v.getInt16(3) / 100, z: v.getInt16(5) / 40 }; q.frame = b; q.seen = now; const back = q.away; q.away = false; if (back) this.stock();
+    q.p = whereabouts(b); q.frame = b; q.seen = now; const back = q.away; q.away = false; if (back) this.stock();
     if (b[17] & M.moving) { const w = this.world, was = w.rolling(now); w.drive(now); if (!was) this.news(); this.keep(); }
     if (this.people.size > 1) { this.fresh.add(q); this.soon(); } if (now - (this.told || 0) > 2500) this.news();
   }

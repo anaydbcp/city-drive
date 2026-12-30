@@ -1,5 +1,5 @@
 import test from 'node:test'; import assert from 'node:assert/strict';
-import { World, pack, unpack, F, M } from '../src/shared.js'; import { PLACES } from '../src/places.js'; import { Net } from '../src/net.js'; import { buildNetwork } from '../src/network.js'; import { Traffic } from '../src/traffic.js'; import { Courier } from '../src/courier.js'; import { Wanted } from '../src/wanted.js';
+import { World, pack, unpack, whereabouts, F, M } from '../src/shared.js'; import { PLACES } from '../src/places.js'; import { Net } from '../src/net.js'; import { buildNetwork } from '../src/network.js'; import { Traffic } from '../src/traffic.js'; import { Courier } from '../src/courier.js'; import { Wanted } from '../src/wanted.js';
 const rng = seed => { seed = seed * 7654321 % 2147483647 || 1; return () => (seed = (seed * 16807) % 2147483647) / 2147483647; }, at = i => ({ x: PLACES[i][0] + 30, y: PLACES[i][1], z: PLACES[i][2], job: null });
 const gap = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * 3, a[2] - b[2]);
 
@@ -49,5 +49,11 @@ test('traffic makes way for cars run by other games, and does not pile up where 
   const busy = new Traffic(net, models, { count: 40, random: rng(4) }), me = { x: 0, y: 0, z: 0, yaw: 0, vx: 0, vz: 0 }; for (let i = 0; i < 300; i++) busy.step(1 / 30, me, () => false); assert.ok(busy.cars.length >= 38); busy.guests = busy.cars.slice(0, 40).map((q, i) => ({ ...q, x: 60 + i, y: 300, z: 60, guest: true })); for (let i = 0; i < 900; i++) busy.step(1 / 30, me, () => false); assert.ok(busy.cars.length < 20, 'thinned out: ' + busy.cars.length);
 });
 test('the list of places the server works from is the city as it is', () => {
-  const co = new Courier(new Traffic(buildNetwork(), [{ half: 2, wide: 1 }], { count: 0 })), all = new Set(co.table().map(p => p.join())); const known = PLACES.filter(p => all.has(p.join())).length; assert.ok(known > PLACES.length * .97, `${known} of ${PLACES.length}`);
+  const co = new Courier(new Traffic(buildNetwork(), [{ half: 2, wide: 1 }], { count: 0 })), all = new Set(co.table().map(p => p.join())); const known = PLACES.filter(p => all.has(p.join())).length; assert.equal(known, PLACES.length); assert.ok(known < all.size, 'spots under bridges belong out of the list: make it in the browser');
+});
+test('the server reads a player to be where they are, so that a parcel can be picked up and set down anywhere', () => {
+  for (const [x, y, z] of PLACES) { const p = whereabouts(pack({ ...idle, w: 0, flags: 0, x, y, z }, [])); assert.ok(Math.hypot(p.x - x, p.y - y, p.z - z) < .05, `${x},${z} read as ${p.x},${p.z}`); }
+});
+test('the game numbers the places exactly as the server does', () => {
+  const co = new Courier(new Traffic(buildNetwork(), [{ half: 2, wide: 1 }], { count: 0 }), { list: PLACES }); assert.deepEqual(co.table(), PLACES);
 });

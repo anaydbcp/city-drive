@@ -1,6 +1,6 @@
 // What everybody in the city shares: one purse, one clock, one count of parcels, and the parcels themselves.
 // The server runs this for all players at once; without a connection the game runs a copy of its own.
-export const VERSION = 2;          // raised whenever the city's places or the messages change
+export const VERSION = 3;          // raised whenever the city's places or the messages change
 export const IDLE = 5;             // seconds without anybody driving before the run's clock stops
 const TRIPS = [[260, 480], [480, 780], [780, 1250]];
 const apart = (a, b) => Math.hypot(a[0] - b[0], (a[1] - b[1]) * 3, a[2] - b[2]);
@@ -48,18 +48,21 @@ export class World {
 // ---- the compact form in which cars travel: positions to a few centimetres, a score of bytes each
 const DV = b => new DataView(b.buffer, b.byteOffset, b.byteLength), lim = (v, m) => Math.max(-m, Math.min(m, Math.round(v) || 0)), wrap = a => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
 export const ME = 20, CAR = 18;
+const FINE = 30;   // steps to a metre: as fine as two bytes allow on a map this wide
+/** Where the player who sent this report is: all that the server needs to know of it. */
+export function whereabouts(b) { const v = DV(b); return { x: v.getInt16(1) / FINE, y: v.getInt16(3) / 100, z: v.getInt16(5) / FINE }; }
 export const F = { brake: 1, left: 2, right: 4, beacon: 8, siren: 16, hazard: 32, crash: 64, beaten: 128, wreck: 256, hunting: 512, post: 1024, parked: 2048, asleep: 4096 };
 export const M = { brake: 1, air: 2, parcel: 4, moving: 8, grass: 16, taken: 32 };   // taken: cannot be asked for a race
 /** One player and the cars their game is running, as [1, player, count, cars]. */
 export function pack(p, cars) {
   const b = new Uint8Array(2 + ME + cars.length * CAR), v = DV(b); b[0] = 1; let o = 1; const yaw = a => lim(wrap(a) * 10000, 32767);
-  v.setInt16(o, lim(p.x * 30, 32767)); v.setInt16(o + 2, lim(p.y * 100, 32767)); v.setInt16(o + 4, lim(p.z * 30, 32767)); v.setInt16(o + 6, yaw(p.yaw)); v.setInt8(o + 8, lim(p.pitch * 80, 127)); v.setInt8(o + 9, lim(p.roll * 80, 127)); v.setInt16(o + 10, lim(p.vx * 100, 32767)); v.setInt16(o + 12, lim(p.vz * 100, 32767)); v.setInt8(o + 14, lim(p.w * 25, 127)); v.setInt8(o + 15, lim(p.steer * 100, 127)); v.setUint8(o + 16, p.flags); v.setUint8(o + 17, Math.min(255, Math.round((p.squeal || 0) * 255))); v.setInt16(o + 18, lim((p.slip || 0) * 100, 32767));
+  v.setInt16(o, lim(p.x * FINE, 32767)); v.setInt16(o + 2, lim(p.y * 100, 32767)); v.setInt16(o + 4, lim(p.z * FINE, 32767)); v.setInt16(o + 6, yaw(p.yaw)); v.setInt8(o + 8, lim(p.pitch * 80, 127)); v.setInt8(o + 9, lim(p.roll * 80, 127)); v.setInt16(o + 10, lim(p.vx * 100, 32767)); v.setInt16(o + 12, lim(p.vz * 100, 32767)); v.setInt8(o + 14, lim(p.w * 25, 127)); v.setInt8(o + 15, lim(p.steer * 100, 127)); v.setUint8(o + 16, p.flags); v.setUint8(o + 17, Math.min(255, Math.round((p.squeal || 0) * 255))); v.setInt16(o + 18, lim((p.slip || 0) * 100, 32767));
   o += ME; b[o++] = cars.length;
-  for (const c of cars) { v.setUint16(o, c.id); b[o + 2] = c.type; v.setUint16(o + 3, c.flags); v.setInt16(o + 5, lim(c.x * 30, 32767)); v.setInt16(o + 7, lim(c.y * 100, 32767)); v.setInt16(o + 9, lim(c.z * 30, 32767)); v.setInt16(o + 11, yaw(c.yaw)); v.setInt8(o + 13, lim(c.pitch * 80, 127)); v.setInt8(o + 14, lim(c.vx * 2, 127)); v.setInt8(o + 15, lim(c.vz * 2, 127)); v.setInt8(o + 16, lim(c.w * 25, 127)); b[o + 17] = lim(Math.min(1, c.burn || 0) * 255, 255); o += CAR; }
+  for (const c of cars) { v.setUint16(o, c.id); b[o + 2] = c.type; v.setUint16(o + 3, c.flags); v.setInt16(o + 5, lim(c.x * FINE, 32767)); v.setInt16(o + 7, lim(c.y * 100, 32767)); v.setInt16(o + 9, lim(c.z * FINE, 32767)); v.setInt16(o + 11, yaw(c.yaw)); v.setInt8(o + 13, lim(c.pitch * 80, 127)); v.setInt8(o + 14, lim(c.vx * 2, 127)); v.setInt8(o + 15, lim(c.vz * 2, 127)); v.setInt8(o + 16, lim(c.w * 25, 127)); b[o + 17] = lim(Math.min(1, c.burn || 0) * 255, 255); o += CAR; }
   return b;
 }
 export function unpack(b, o = 0) {
-  const v = DV(b), p = { x: v.getInt16(o) / 30, y: v.getInt16(o + 2) / 100, z: v.getInt16(o + 4) / 30, yaw: v.getInt16(o + 6) / 10000, pitch: v.getInt8(o + 8) / 80, roll: v.getInt8(o + 9) / 80, vx: v.getInt16(o + 10) / 100, vz: v.getInt16(o + 12) / 100, w: v.getInt8(o + 14) / 25, steer: v.getInt8(o + 15) / 100, flags: v.getUint8(o + 16), squeal: v.getUint8(o + 17) / 255, slip: v.getInt16(o + 18) / 100 }, cars = []; o += ME;
-  for (let n = b[o++]; n-- > 0 && o + CAR <= b.length; o += CAR) cars.push({ id: v.getUint16(o), type: b[o + 2], flags: v.getUint16(o + 3), x: v.getInt16(o + 5) / 30, y: v.getInt16(o + 7) / 100, z: v.getInt16(o + 9) / 30, yaw: v.getInt16(o + 11) / 10000, pitch: v.getInt8(o + 13) / 80, vx: v.getInt8(o + 14) / 2, vz: v.getInt8(o + 15) / 2, w: v.getInt8(o + 16) / 25, burn: b[o + 17] / 255 });
+  const v = DV(b), p = { x: v.getInt16(o) / FINE, y: v.getInt16(o + 2) / 100, z: v.getInt16(o + 4) / FINE, yaw: v.getInt16(o + 6) / 10000, pitch: v.getInt8(o + 8) / 80, roll: v.getInt8(o + 9) / 80, vx: v.getInt16(o + 10) / 100, vz: v.getInt16(o + 12) / 100, w: v.getInt8(o + 14) / 25, steer: v.getInt8(o + 15) / 100, flags: v.getUint8(o + 16), squeal: v.getUint8(o + 17) / 255, slip: v.getInt16(o + 18) / 100 }, cars = []; o += ME;
+  for (let n = b[o++]; n-- > 0 && o + CAR <= b.length; o += CAR) cars.push({ id: v.getUint16(o), type: b[o + 2], flags: v.getUint16(o + 3), x: v.getInt16(o + 5) / FINE, y: v.getInt16(o + 7) / 100, z: v.getInt16(o + 9) / FINE, yaw: v.getInt16(o + 11) / 10000, pitch: v.getInt8(o + 13) / 80, vx: v.getInt8(o + 14) / 2, vz: v.getInt8(o + 15) / 2, w: v.getInt8(o + 16) / 25, burn: b[o + 17] / 255 });
   return { p, cars };
 }

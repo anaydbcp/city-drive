@@ -1,11 +1,13 @@
 // Every sound is synthesised, so there is nothing to download. Browsers only allow sound after a key press.
 export class Sound {
-  constructor() { this.ctx = null; this.gear = 0; this.rpm = 0; }
+  constructor() { this.loud = 1; this.ctx = null; this.gear = 0; this.rpm = 0; }
+  /** 0..1, from the menu. */
+  volume(v) { this.loud = v; if (this.ctx) this.out.gain.setTargetAtTime(v * v, this.ctx.currentTime, .02); }
   start() {
     if (this.ctx) { if (this.ctx.state === 'suspended' && !document.hidden) this.ctx.resume(); return; }
     const C = this.ctx = new (window.AudioContext || window.webkitAudioContext)(), t = C.currentTime;
     const gain = (v, to) => { const g = C.createGain(); g.gain.value = v; if (to) g.connect(to); return g; }, filter = (type, f, q, to) => { const b = C.createBiquadFilter(); b.type = type; b.frequency.value = f; b.Q.value = q; b.connect(to); return b; };
-    const limit = C.createDynamicsCompressor(); limit.threshold.value = -14; limit.ratio.value = 9; limit.attack.value = .003; limit.release.value = .18; limit.connect(C.destination);
+    const limit = C.createDynamicsCompressor(); limit.threshold.value = -14; limit.ratio.value = 9; limit.attack.value = .003; limit.release.value = .18; this.out = gain(this.loud ** 2, C.destination); limit.connect(this.out);   // the player's own volume, squared because that is how ears hear it
     this.master = gain(0, limit); this.master.gain.linearRampToValueAtTime(.75, t + 1.2); this.bus = gain(1, this.master);
     const ir = C.createBuffer(2, C.sampleRate * 1.7, C.sampleRate); for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 2.6); }
     const conv = C.createConvolver(); conv.buffer = ir; conv.connect(this.master); this.echo = gain(0, conv); this.bus.connect(this.echo);

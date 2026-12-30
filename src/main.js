@@ -16,6 +16,7 @@ import { Race } from './race.js';
 import { RaceView } from './raceview.js';
 import { Menu } from './menu.js';
 import { Courier } from './courier.js';
+import { PLACES } from './places.js';
 import { CourierView } from './courierview.js';
 import { Life, registerStreetModels } from './life.js';
 import { loadVehicles, TrafficView, SignalView, createLampView } from './trafficview.js';
@@ -66,7 +67,7 @@ const chain = (c, o, hit) => { if (sim - (c.byPlayer ?? -99) < 5) { o.byPlayer =
 const push = { c: null, t: 0, f: 0, l: 0, run: 0, end: -9 };   // the vehicle being shoved along, and where the two cars touch
 const blame = (c, hit, share) => { if (share > .15) { const s = Math.sin(car.yaw), k = Math.cos(car.yaw), dx = hit.x - car.x, dz = hit.z - car.z; if (push.c !== c || sim - push.end > .8) { push.run = 0; push.done = false; if (hit.power > 2.2) feats.hit(sim); } push.end = sim; Object.assign(push, { c, t: .25, f: dx * s + dz * k, l: dx * k - dz * s }); if (c.hunting || c.beaten) return; c.byPlayer = sim; wanted.vehicle(TRAFFIC_MODELS[c.type], c.id, hit.power, share, c); } };   // hitting back at the police during a chase is free
 // ---- courier work: drive through a parcel's circle, then through the one where it is going, and the debt is wiped out
-const courier = new Courier(traffic, { clear: (x, z, y) => city.ceiling(x, z, y) - y }), courierView = new CourierView(scene, city, model, dust);
+const courier = new Courier(traffic, { list: PLACES }), courierView = new CourierView(scene, city, model, dust);
 courier.onPick = o => { if (net.on) { report(true); net.take(o.id); } sound.load(); courierView.hop(o.from, true); };
 courier.onDrop = o => { if (net.on) { report(true); net.drop(); } sound.unload(); wanted.settle(); courierView.hop(o.to, false); courierView.glitter(o.to); };
 
@@ -147,7 +148,7 @@ function arrest(dt) {
 // ---- input: WASD or arrow keys to drive, space for the mirror
 const KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'mirror' };
 let lastKey = performance.now(); const held = new Set(), on = d => !(bust?.mine && bust.t < 4.6) && [...held].some(k => KEYS[k] === d);   // no driving while under arrest
-const drive = old => { car.setMode(old); traffic.chase = PURSUIT[old ? 'old' : 'new']; }, menu = new Menu(old => { if (!race.on) drive(old); });   // a change during a race counts from the end of it
+const drive = old => { car.setMode(old); traffic.chase = PURSUIT[old ? 'old' : 'new']; }, menu = new Menu(old => { if (!race.on) drive(old); }, (v, byHand) => { sound.volume(v); if (byHand) { sound.start(); sound.tick(.4, true); } });   // a change during a race counts from the end of it
 addEventListener('keydown', e => { lastKey = performance.now(); if (menu.key(e)) return; if (e.code === 'KeyE' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) race.ask(car); if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
 addEventListener('keyup', e => { held.delete(e.code); if (e.key === 'Meta') held.clear(); });
 addEventListener('blur', () => held.clear());
@@ -339,6 +340,8 @@ const sample = await others.sample(); draw(0, true); scene.remove(sample); canva
 
 if (import.meta.env.DEV) window.__drive = {
   net, race, menu, others, services, wanted, bill, tally, mirror, courier, courierView, get bust() { return bust; }, life, parked, trains, boats, car, city, props, composer, camera, renderer, scene, held, THREE, cam, sky, traffic, dust, skids, shake, wreckage, feats, sound, stats, trafficView, signals, U,
+  /** What belongs in places.js: every spot with open sky above it. */
+  places: () => new Courier(traffic, { clear: (x, z, y) => city.ceiling(x, z, y) - y }).table(),
   pause(v) { paused = v; }, get ratio() { return ratio; }, get time() { return time; },
   /** Advance deterministically without waiting for real time. */
   run(sec, keys = []) { held.clear(); keys.forEach(k => held.add(k)); for (let i = 0; i < Math.round(sec * 120); i++) simulate(); held.clear(); },
