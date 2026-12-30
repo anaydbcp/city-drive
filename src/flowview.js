@@ -11,9 +11,10 @@ export function layFlows(ctx, flows) {
   const { scene, inst, block, barrier, shaft, spare, footing, lamps, bulbs, solid, V, Q, M, UP, flatMat, colours: { CONCRETE, DARK, CREAM } } = ctx, col = c => new THREE.Color(c), YELLOW = col(0xf2c14e), cube = new THREE.BoxGeometry(1, 1, 1);
   const part = models.get('roads/road-straight')[0], src = part.geometry.index ? part.geometry.toNonIndexed() : part.geometry, { position: sp, normal: sn, uv: su } = src.attributes, strips = [];   // only the faces that look up or sideways: ends and underside are not needed
   for (let i = 0; i < sp.count; i += 3) if (Math.abs(sn.getX(i)) < .5 && sn.getY(i) > -.5) for (let j = i; j < i + 3; j++) strips.push([sp.getX(j) > 0 ? 1 : 0, sp.getZ(j) * T, sp.getY(j) * T, sn.getZ(j), sn.getY(j), su.getX(j), su.getY(j)]);
-  const roadMat = material('roads', part.slot, 'variation-a'), deckMat = lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 }));
+  const roadMat = material('roads', part.slot, 'road'), deckMat = lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: .9 }));
   const mesh = (attrs, mat) => { const g = new THREE.BufferGeometry(); for (const [k, v, n] of attrs) g.setAttribute(k, new THREE.Float32BufferAttribute(v, n)); g.computeBoundingSphere(); const m = new THREE.Mesh(g, mat); m.castShadow = m.receiveShadow = true; m.matrixAutoUpdate = false; scene.add(m); };
   const bar = (a, b, w, c) => { const d = b.clone().sub(a), L = d.length(); M.compose(a.clone().add(b).multiplyScalar(.5), new THREE.Quaternion().setFromUnitVectors(UP, d.multiplyScalar(1 / L)), V(w, L, w)); inst.addGeometry('cube', cube, flatMat, M, c, { range: 520 }); };
+  const inward = (a, b, c, n) => { const [ux, uy, uz, vx, vy, vz] = [0, 1, 2].map(i => b[i] - a[i]).concat([0, 1, 2].map(i => c[i] - a[i])); return (uy * vz - uz * vy) * n[0] + (uz * vx - ux * vz) * n[1] + (ux * vy - uy * vx) * n[2] < 0; };   // faces are only seen from the side they turn to
   for (const f of flows) {
     const tone = col(f.tone), at = (i, lat, up) => [f.X[i] - f.uz[i] * lat, f.Y[i] + lat * f.bank[i] + up, f.Z[i] + f.ux[i] * lat], P = (i, lat, up = 0) => V(...at(i, lat, up)), yaw = i => Math.atan2(f.ux[i], f.uz[i]);
     const base = f.X.map((x, i) => footing(x / T + CX, f.Z[i] / T + CZ)), depth = f.Y.map((y, i) => base[i] >= 0 && y - base[i] < 3.4 ? y - base[i] + .3 : DECK);   // near the ground the deck becomes an embankment
@@ -24,7 +25,7 @@ export function layFlows(ctx, flows) {
         const slope = k.map(q => { const a = Math.max(0, q - 1), b = Math.min(f.N, q + 1); return (f.Y[b] - f.Y[a]) / ((b - a) * f.step); }), nrm = (e, l, u) => { const q = k[e], n = [-f.uz[q] * l - f.ux[q] * u * slope[e], u - l * f.bank[q], f.ux[q] * l - f.uz[q] * u * slope[e]], m = Math.hypot(...n); return n.map(v => v / m); };
         for (const [e, lat, up, nl, nu, u, v] of strips) { A[0].push(...at(k[e], lat, up)); A[1].push(...nrm(e, nl, nu)); A[2].push(u, v); }
         const S = k.map(section); for (const sd of [1, -1]) for (let j = 0; j < 5; j++) {
-          const q = (e, n) => n < 5 ? at(k[e], S[e][n][0] * sd, S[e][n][1]) : at(k[e], 0, -depth[k[e]]), flat = j === 4, nl = flat ? 0 : j === 3 ? .6 : 1, nu = flat ? -1 : j === 3 ? -.8 : 0, c = S[0][j][2], quad = [q(0, j), q(1, j), q(1, j + 1), q(0, j), q(1, j + 1), q(0, j + 1)], ns = [0, 1, 1, 0, 1, 0]; if (sd < 0) { quad.reverse(); ns.reverse(); }
+          const q = (e, n) => n < 5 ? at(k[e], S[e][n][0] * sd, S[e][n][1]) : at(k[e], 0, -depth[k[e]]), flat = j === 4, nl = flat ? 0 : j === 3 ? .6 : 1, nu = flat ? -1 : j === 3 ? -.8 : 0, c = S[0][j][2], quad = [q(0, j), q(1, j), q(1, j + 1), q(0, j), q(1, j + 1), q(0, j + 1)], ns = [0, 1, 1, 0, 1, 0]; if (inward(quad[0], quad[1], quad[2], nrm(0, nl * sd, nu))) { quad.reverse(); ns.reverse(); }
           quad.forEach((p, n) => { B[0].push(...p); B[1].push(...nrm(ns[n], nl * sd, nu)); B[2].push(c.r, c.g, c.b); });
         }
         i = k[1];

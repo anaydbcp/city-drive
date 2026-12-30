@@ -63,7 +63,7 @@ export function buildCity(scene) {
   const overs = new Map(); for (const f of flows) for (const [k, runs] of flowCells(f)) { if (!overs.has(k)) overs.set(k, []); for (const [a, b] of runs) overs.get(k).push({ flow: f, a, b, low: Math.min(...f.Y.slice(a, b + 1)) - 1 }); }
   /** Height of the lowest open road over a spot (or within `m` metres of it) above `y`, or null. */
   const flowAt = (x, z, m = 0, y = -99) => { let h = null; for (const [a, b] of m ? [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]] : [[0, 0]]) for (const o of overs.get(key(cellX(x + a), cellZ(z + b))) || []) { const q = onFlow(o.flow, o.a, o.b, x + a, z + b); if (q && q[0] > y && (h === null || q[0] < h)) h = q[0]; } return h; };
-  const SMALL = { range: 230 }, MID = { range: 420 };
+  const SMALL = { range: 230 }, MID = { range: 420 }, FAR = {};
   const lamps = [], bulbs = [], signals = [];
   const lines = LINES.map(buildLine), rails = new Map(); for (const l of lines) for (const [k, [a, b]] of lineCells(l)) { const e = rails.get(k); rails.set(k, e ? [Math.min(e[0], a), Math.max(e[1], b)] : [a, b]); }
   const railOver = (l, x, z, h = 11) => { const e = rails.get(key(x, z)); return !!e && e[0] > l * RISE && e[0] - UNDER < l * RISE + h; };
@@ -77,7 +77,7 @@ export function buildCity(scene) {
   const screenMat = lit(new THREE.MeshStandardMaterial({ color: 0x7fa6d0, roughness: .16 }));   // platform screens and shelters: glass that never lights up like an office
   const stripMat = lit(new THREE.MeshStandardMaterial({ color: 0xfff0d4, emissive: 0xffd9a0, emissiveIntensity: 1.7 }));
   const cube = new THREE.BoxGeometry(1, 1, 1), drum = new THREE.CylinderGeometry(1, 1, 1, 48, 1), col = c => new THREE.Color(c);
-  const block = (x, y0, z, w, h, d, colour, mat = flatMat, opts = MID, yaw = 0) => { M.compose(V(x, y0 + h / 2, z), Q.setFromAxisAngle(UP, yaw), V(w, h, d)); inst.addGeometry('cube', cube, mat, M, colour, opts); };
+  const block = (x, y0, z, w, h, d, colour, mat = flatMat, opts = Math.max(w, h, d) > 5 ? FAR : MID, yaw = 0) => { M.compose(V(x, y0 + h / 2, z), Q.setFromAxisAngle(UP, yaw), V(w, h, d)); inst.addGeometry('cube', cube, mat, M, colour, opts); };
   const CONCRETE = col(0xb4b8d0), DARK = col(0x6d7392), CREAM = col(0xd9d4d2), BRICK = col(0xc98d74), SAND = col(0xd8b48c), RED = col(0xd9604c);
   const hillColour = (x, z) => x < 12 ? (z < 10 ? SAND : BRICK) : x > 50 ? CREAM : SAND;
 
@@ -109,10 +109,10 @@ export function buildCity(scene) {
   for (const p of net.pieces) {
     const id = 'roads/' + (p.spiral ? 'road-curve' : p.name); p.y = (p.spiral ? p.y0 : p.layer) * RISE;
     place(wx(p.x), p.y, wz(p.z), p.k, T);
-    if (p.spiral) { curveGeo.forEach((q, i) => inst.addGeometry('helix' + i, helixTop[i], material('roads', q.slot, 'variation-a'), M)); inst.addGeometry('helix-under', helixUnder, flatMat, M, CONCRETE); }
-    else if (p.ramp && p.layer && floating(p)) { slimRamp ??= slim(); inst.addGeometry('slim', slimRamp.top, material('roads', models.get(id)[0].slot, 'variation-a'), M); inst.addGeometry('slim-under', slimRamp.under, flatMat, M, CONCRETE); }
+    if (p.spiral) { curveGeo.forEach((q, i) => inst.addGeometry('helix' + i, helixTop[i], material('roads', q.slot, 'road'), M)); inst.addGeometry('helix-under', helixUnder, flatMat, M, CONCRETE); }
+    else if (p.ramp && p.layer && floating(p)) { slimRamp ??= slim(); inst.addGeometry('slim', slimRamp.top, material('roads', models.get(id)[0].slot, 'road'), M); inst.addGeometry('slim-under', slimRamp.under, flatMat, M, CONCRETE); }
     else {
-      inst.add(id, M, p.layer || p.ramp ? 'variation-a' : '');
+      inst.add(id, M, 'road');
       if (p.layer && floating(p) && !p.ramp) inst.addGeometry('under-' + id, underside(id, models.get(id)[0].geometry), flatMat, M, CONCRETE);
     }
     if (!hmaps.has(id)) hmaps.set(id, heightmap(id));
@@ -145,14 +145,23 @@ export function buildCity(scene) {
     }
   }
   const WALK = 2.4;   // pavement in front of lawns
+  const local = (p, x, z) => { const dx = x / T - (p.x - CX), dz = z / T - (p.z - CZ), c = COS[p.k], s = SIN[p.k]; return [dx * c - dz * s, dx * s + dz * c]; };
+  const sweeps = p => p.spiral && p.h, spiralY = (p, x, z) => { const [lx, lz] = local(p, x, z), h = sampleHeight(p.h, lx, lz); return h < 0 ? 99 : p.y + h * T + spiralRise(lx, lz) * QUARTER; };
+  /** Does an open road or the foot of a spiral lie on the ground (height y) at this spot? There the turf and paving, which stand a kerb higher, have to make way. */
+  const laid = (x, z, y) => (overs.get(key(cellX(x), cellZ(z))) || []).some(o => { const q = onFlow(o.flow, o.a, o.b, x, z); return q && Math.abs(q[0] - y) < 1; }) || (surfaces.get(key(cellX(x), cellZ(z))) || []).some(p => sweeps(p) && Math.abs(spiralY(p, x, z) - y) < 1);
   /** One tile of flat ground: turf or paving, with a pavement along any road beside it and a kerb. */
   const plate = (k, l, x, z, c) => {
     const X = wx(x), Z = wz(z), y = l * RISE;
-    const soft = c === GREEN || c === TURF, near = (a, b) => soft && !!roadAt(l, x + a, z + b), xs = [X - t, X - t + WALK, X + t - WALK, X + t], zs = [Z - t, Z - t + WALK, Z + t - WALK, Z + t];
+    const soft = c === GREEN || c === TURF, near = (a, b) => soft && (!!roadAt(l, x + a, z + b) || laid(X + a * T, Z + b * T, y)), xs = [X - t, X - t + WALK, X + t - WALK, X + t], zs = [Z - t, Z - t + WALK, Z + t - WALK, Z + t];
     const walk = [0, 1, 2].map(j => [0, 1, 2].map(i => near(i - 1, 0) && i !== 1 || near(0, j - 1) && j !== 1 || near(i - 1, j - 1) && i !== 1 && j !== 1));
-    at(k, { floor: y + CURB, kind: soft ? 'grass' : 'paved', walk: walk.flat().some(Boolean) && { walk, X, Z } }); plates.push([l, x, z]); flatCell.set(cellKey(l, x, z), c === GREEN ? 'grass' : c === TURF ? 'yard' : 'paved');
-    if (walk.flat().some(Boolean)) for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) tops.up(xs[i], zs[j], xs[i + 1], zs[j + 1], y + CURB - .012, walk[j][i] ? (l ? WARM : PAVE) : c); else tops.up(X - t, Z - t, X + t, Z + t, y + CURB - .012, c);
-    for (let d = 0; d < 4; d++) { const nx = x + DX[d], nz = z + DZ[d]; if (roadAt(l, nx, nz) || (!l && !land.has(key(nx, nz))) || net.decks[l].has(k) && !floorAt(l, nx, nz)) tops.side(x, z, d, y - .06, y + CURB - .012, soft ? KERB : c); }
+    const S = .8, n = T / S, spot = i => (i + .5) * S - t, cut = (overs.has(k) || surfaces.get(k)?.some(sweeps)) && range(0, n * n - 1).some(i => laid(X + spot(i % n), Z + spot(Math.floor(i / n)), y)), third = i => i < 3 ? 0 : i >= n - 3 ? 2 : 1;
+    at(k, { floor: y + CURB, cut, kind: soft ? 'grass' : 'paved', walk: walk.flat().some(Boolean) && { walk, X, Z } }); plates.push([l, x, z]); flatCell.set(cellKey(l, x, z), c === GREEN ? 'grass' : c === TURF ? 'yard' : 'paved');
+    if (cut) {
+      if (l) tops.up(X - t, Z - t, X + t, Z + t, y - .05, WARM); for (let j = 0; j < n; j++) for (let i = 0; i < n;) { const of = i => laid(X + spot(i), Z + spot(j), y) ? 0 : walk[third(j)][third(i)] ? 2 : 1, w = of(i), i0 = i; while (i < n && of(i) === w) i++; if (w) tops.up(X - t + i0 * S, Z - t + j * S, X - t + i * S, Z - t + (j + 1) * S, y + CURB - .012, w === 2 ? (l ? WARM : PAVE) : c); }
+    } else if (walk.flat().some(Boolean)) for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) tops.up(xs[i], zs[j], xs[i + 1], zs[j + 1], y + CURB - .012, walk[j][i] ? (l ? WARM : PAVE) : c); else tops.up(X - t, Z - t, X + t, Z + t, y + CURB - .012, c);
+    for (let d = 0; d < 4; d++) { const nx = x + DX[d], nz = z + DZ[d]; if (roadAt(l, nx, nz) || (!l && !land.has(key(nx, nz))) || net.decks[l].has(k) && !floorAt(l, nx, nz)) {
+      const y0 = y - .06, y1 = y + CURB - .012, tint = soft ? KERB : c, p = (u, h) => [X + DX[d] * t + DZ[d] * u, h, Z + DZ[d] * t - DX[d] * u]; if (!cut) { tops.side(x, z, d, y0, y1, tint); continue; }
+      for (let i = 0; i < n; i++) if (!laid(X + DX[d] * (t - .1) + DZ[d] * spot(i), Z + DZ[d] * (t - .1) - DX[d] * spot(i), y)) { const a = spot(i) - S / 2, b = a + S; tops.add(p(a, y1), p(a, y0), p(b, y0), p(b, y1), [DX[d], 0, DZ[d]], tint); } } }
   };
   for (const k of cellsAll) {
     const [x, z] = unkey(k), top = topAt(x, z), X = wx(x), Z = wz(z);
@@ -171,7 +180,7 @@ export function buildCity(scene) {
         let open = false;
         for (let d = 0; d < 4; d++) {
           const nx = x + DX[d], nz = z + DZ[d]; if (solidAt(l, nx, nz)) continue; open = true;
-          walls.side(x, z, d, y0 - .1, y1 + CURB - .012, c);
+          walls.side(x, z, d, y0 - .1, roadAt(l + 1, x, z) || laid(X + DX[d] * (t - .1), Z + DZ[d] * (t - .1), y1) ? y1 - .05 : y1 + CURB - .012, c);   // never up through a road that leaves the hill
           const inside = topAt(nx, nz) > l, ex = X + DX[d] * t, ez = Z + DZ[d] * t, w = d % 2 ? T : .5, dp = d % 2 ? .5 : T, ramp = roadAt(l, nx, nz)?.ramp;
           if (inside || ramp) continue;
           // Cornice, pilasters and, on some stretches, rooms dug into the hillside
@@ -202,14 +211,13 @@ export function buildCity(scene) {
   } });
   buildGround(scene, polys, tops); walls.mesh(scene, wallMat, true);
 
-  const local = (p, x, z) => { const dx = x / T - (p.x - CX), dz = z / T - (p.z - CZ), c = COS[p.k], s = SIN[p.k]; return [dx * c - dz * s, dx * s + dz * c]; };
   const nothing = { y: WATER - 2, kind: 'water' };
   for (const [k, list] of overs) for (const o of list) at(k, o);
   /** Highest surface at (x, z) that is not above yMax. */
   const ground = (x, z, yMax) => {
     const list = surfaces.get(key(cellX(x), cellZ(z))); let y = -99, kind = '';
     if (list) for (const p of list) {
-      if (p.floor !== undefined) { if (p.floor <= yMax && p.floor > y) { y = p.floor; kind = p.kind; if (p.walk) { const f = v => v < WALK - t ? 0 : v > t - WALK ? 2 : 1; if (p.walk.walk[f(z - p.walk.Z)][f(x - p.walk.X)]) kind = 'paved'; } } continue; }
+      if (p.floor !== undefined) { if (p.cut && laid(x, z, p.floor - CURB)) continue; if (p.floor <= yMax && p.floor > y) { y = p.floor; kind = p.kind; if (p.walk) { const f = v => v < WALK - t ? 0 : v > t - WALK ? 2 : 1; if (p.walk.walk[f(z - p.walk.Z)][f(x - p.walk.X)]) kind = 'paved'; } } continue; }
       if (p.flow) { if (p.low > yMax) continue; const q = onFlow(p.flow, p.a, p.b, x, z); if (q) { const Y = q[0] + (Math.abs(q[1]) > .4 * T ? .02 : .01) * T; if (Y <= yMax && Y > y) { y = Y; kind = 'road'; } } continue; }
       if (p.y > yMax) continue;
       const [lx, lz] = local(p, x, z), h = sampleHeight(p.h, lx, lz); if (h < 0) continue;
@@ -672,7 +680,7 @@ export function buildCity(scene) {
   const zoneAt = (l, x, z) => hood(l, x, z)?.kind;
   // Hydrants along the shopping streets, wheelie bins outside the homes
   for (const [l, x, z] of plates) for (let d = 0; d < 4; d++) {
-    if (!roadAt(l, x + DX[d], z + DZ[d])) continue; const kind = zoneAt(l, x, z), n = ((x * 31 + z * 17 + d * 7 + l * 5) % 11 + 11) % 11, y = l * RISE, u = (n % 3 - 1) * 3.4 + 1.3, X = wx(x) + DX[d] * 7.45 + DZ[d] * u, Z = wz(z) + DZ[d] * 7.45 + DX[d] * u; if (solid.hit(X, Z, .55, y + .1, 1.5)) continue;
+    if (!roadAt(l, x + DX[d], z + DZ[d])) continue; const kind = zoneAt(l, x, z), n = ((x * 31 + z * 17 + d * 7 + l * 5) % 11 + 11) % 11, y = l * RISE, u = (n % 3 - 1) * 3.4 + 1.3, X = wx(x) + DX[d] * 7.45 + DZ[d] * u, Z = wz(z) + DZ[d] * 7.45 + DX[d] * u; if (solid.hit(X, Z, .55, y + .1, 1.5) || laid(X, Z, y)) continue;
     if ((kind === 'D' || kind === 'S') && n < 2) prop('custom/hydrant', X, Z, d * Math.PI / 2, 1.15, y + 1); else if (kind === 'H' && n < 4) { prop('custom/bin', X, Z, d * Math.PI / 2 + Math.PI / 2, 1.05, y + 1); if (n < 2) prop('custom/bin', X + DZ[d] * .95, Z + DX[d] * .95, d * Math.PI / 2 + Math.PI / 2 + .15, 1.05, y + 1); }
   }
   for (let i = 0; i < 24; i++) props.push({ id: 'cars/cone', x: 0, y: -60, z: 0, yaw: 0, s: 1.5, pool: true });

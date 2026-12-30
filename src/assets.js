@@ -40,29 +40,32 @@ export async function loadVariants(list) {
 
 export async function loadScene(id) { return (await loader.loadAsync(`models/${id}.glb`)).scene; }
 
+function recolour(kit, src, variant) {
+  const t = variantMaps.get(`${kit}|${variant}`).clone(); for (const p of ['wrapS', 'wrapT', 'magFilter', 'minFilter', 'channel']) t[p] = src.map[p];
+  t.offset.copy(src.map.offset); t.repeat.copy(src.map.repeat); t.rotation = src.map.rotation; t.needsUpdate = true; return t;
+}
+
 // These kits paint their glass on the shared palette texture: this is the swatch it sits on.
 const swatch = (u0, u1, v0, v1) => `step(${u0.toFixed(4)},vMapUv.x)*step(vMapUv.x,${u1.toFixed(4)})*step(${v0.toFixed(4)},vMapUv.y)*step(vMapUv.y,${v1.toFixed(4)})`;
 const GLASS = { commercial: { mask: swatch(.625, .75, .25, .5) }, suburban: { mask: swatch(.625, .75, .25, .5) }, train: { mask: swatch(0, .125, .75, 1), moving: true }, watercraft: { mask: swatch(0, .125, .75, 1), moving: true } };
 
+/** variant 'road' is for carriageways: grey in the streets, red-edged up on the decks, fading from one to the other on the way up so that no join ever shows. */
 export function material(kit, slot, variant = '', unlitGlass = false) {
   const id = `${kit}|${slot}|${variant}|${unlitGlass}`;
   if (!materials.has(id)) {
-    const src = slotSource.get(`${kit}|${slot}`), glass = /specular/.test(slot);
+    const src = slotSource.get(`${kit}|${slot}`), glass = /specular/.test(slot), raised = variant === 'road' && recolour(kit, src, 'variation-a');
     const m = new THREE.MeshStandardMaterial({
       map: src.map, metalness: glass ? 0.25 : 0, roughness: glass ? 0.12 : kit === 'cars' ? 0.42 : 0.82,
       side: kit === 'roads' ? THREE.FrontSide : THREE.DoubleSide,
     });
     m.shadowSide = THREE.DoubleSide;
-    lit(m, { windows: GLASS[kit] || (glass && !unlitGlass), extra: kit !== 'industrial' ? undefined : s => {   // lift the near-black cladding so facades keep their detail
+    lit(m, { windows: GLASS[kit] || (glass && !unlitGlass), extra: variant === 'road' ? s => {
+      s.uniforms.uRaised = { value: raised }; s.fragmentShader = s.fragmentShader.replace('#include <map_pars_fragment>', '#include <map_pars_fragment>\nuniform sampler2D uRaised;').replace('#include <map_fragment>', 'diffuseColor*=mix(texture2D(map,vMapUv),texture2D(uRaised,vMapUv),smoothstep(.4,3.2,vW.y));');
+    } : kit !== 'industrial' ? undefined : s => {   // lift the near-black cladding so facades keep their detail
       s.fragmentShader = s.fragmentShader.replace('#include <map_fragment>', `#include <map_fragment>
         diffuseColor.rgb = mix(diffuseColor.rgb * 1.55 + .012, diffuseColor.rgb, smoothstep(.03, .2, dot(diffuseColor.rgb, vec3(.3, .5, .2))));`);
     } });
-    if (variant) {
-      const t = variantMaps.get(`${kit}|${variant}`).clone();
-      for (const p of ['wrapS', 'wrapT', 'magFilter', 'minFilter', 'channel']) t[p] = src.map[p];
-      t.offset.copy(src.map.offset); t.repeat.copy(src.map.repeat); t.rotation = src.map.rotation; t.needsUpdate = true;
-      m.map = t;
-    }
+    if (variant && variant !== 'road') m.map = recolour(kit, src, variant);
     materials.set(id, m);
   }
   return materials.get(id);
@@ -80,7 +83,7 @@ export class Instancer {
   constructor(chunk = 176) { this.chunk = chunk; this.groups = new Map(); this.small = []; }
   addGeometry(id, geometry, mat, matrix, color, opts = {}) {
     const e = matrix.elements;
-    const k = `${id}|${mat.uuid}|${Math.floor(e[12] / this.chunk)},${Math.floor(e[14] / this.chunk)}`;
+    const k = `${id}|${mat.uuid}|${Math.floor(e[12] / this.chunk)},${Math.floor(e[14] / this.chunk)}|${opts.range || 0}`;   // things that may vanish at a distance never take others with them
     if (!this.groups.has(k)) this.groups.set(k, { geometry, mat, items: [], opts });
     this.groups.get(k).items.push([matrix.clone(), color]);
   }
