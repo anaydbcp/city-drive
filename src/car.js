@@ -12,7 +12,7 @@ const NOSE = 1.2, TAIL = 1.2, BASE = NOSE + TAIL, SPIN = 1.5;   // axles ahead o
 const GRIP = 20, REAR = 1.1, PEAK = .14;      // cornering a tyre can give; the rear pair has a little more; the slip angle where it gives most
 const LIFT = .14;                             // how much weight moves between the axles when braking or accelerating
 const PULL = 13, POWER = 290, DRAG = .0012, ROLL = 1, ENGINE = 1.4;
-const BRAKES = 17.5, FRONT = .62;             // full braking, and the front axle's part of it
+const BRAKES = 25, FRONT = .62, STOP = 1.3;             // full braking, and the front axle's part of it
 const LOCK = .46, HOLD = .3, GEARS = [0, 9, 17, 26, 36, 99];
 const ramp = (v, lo, hi) => { const t = clamp((v - lo) / (hi - lo), 0, 1); return t * t * (3 - 2 * t); };
 /** Share of a tyre's grip at a slip angle: climbs to 1 at PEAK, then eases off to about .85 when it slides. */
@@ -43,7 +43,7 @@ export class CarPhysics {
   controls(dt, throttle, steerInput, f, v) {
     const back = throttle < 0 && (f > .3 || this.wait > 0), stop = back || throttle > 0 && f < -.3;
     // The brakes bite at once and then come on harder the longer the key is held: a tap trims the speed, holding it stops the car
-    this.pedal = stop ? Math.min(1, Math.max(this.pedal, .3) + 2.6 * dt) : Math.max(0, this.pedal - 9 * dt);
+    this.pedal = stop ? Math.min(1, Math.max(this.pedal, .5) + 3.6 * dt) : Math.max(0, this.pedal - 9 * dt);
     if (back && f > .3) this.wait = .3; else this.wait = throttle < 0 ? Math.max(0, this.wait - dt) : 0;   // a moment at a standstill before reverse goes in
     this.gas = throttle > 0 && !stop ? Math.min(1, this.gas + 7 * dt) : Math.max(0, this.gas - 12 * dt);
     this.braking = stop && (Math.abs(f) > .3 || this.wait > 0);
@@ -61,7 +61,7 @@ export class CarPhysics {
     // along the car
     let pull = 0, brakeF = 0, brakeR = 0, w = this.yawRate;
     const beta = Math.atan2(l, Math.max(a, 1));
-    if (this.pedal > 0 && this.braking) { const b = BRAKES * this.pedal * mu * Math.min(1, a / 1.2 + .25); brakeF = Math.min(b * FRONT, front * .93); brakeR = Math.min(b * (1 - FRONT), rear * .8); }
+    if (this.pedal > 0 && this.braking) { const b = BRAKES * this.pedal * mu * Math.min(1, a / 1.2 + .25); brakeF = Math.min(b * FRONT, front * STOP * .95); brakeR = Math.min(b * (1 - FRONT), rear * STOP * .85); }   // a tyre holds better along the car than across it
     else if (throttle >= 0) pull = this.gas * Math.min(PULL * (grass ? .7 : 1), POWER / Math.max(a, 1)) * (1 - ramp(f, TOP_SPEED - 1.5, TOP_SPEED + .8)) * (this.shift ? .45 : 1);
     else if (f <= .3) pull = -11 * Math.max(0, 1 - a / 14);
     pull = clamp(pull, -rear * .95, rear * 1.25);
@@ -71,7 +71,7 @@ export class CarPhysics {
     let turn = clamp(way > 0 ? going + ask : this.steer * LOCK, -.62, .62); if (this.steer * turn > 0) turn = clamp(turn, -LOCK, LOCK);
     const aF = way > 0 ? going - turn : going, aR = Math.atan2(l - TAIL * w, Math.max(a, .5));
     const spare = (used, most, k) => Math.sqrt(Math.max(.12, 1 - k * Math.min(1, (used / most) ** 2)));   // what is left for turning while the tyre also brakes or pulls
-    const sideF = -bite(aF) * front * spare(brakeF, front, .75), sideR = -bite(aR) * rear * spare(brakeR + Math.abs(pull), rear, brakeR ? .95 : .62);
+    const sideF = -bite(aF) * front * spare(brakeF, front * STOP, .75), sideR = -bite(aR) * rear * spare(brakeR + Math.abs(pull), brakeR ? rear * STOP : rear, brakeR ? .95 : .62);
     const drag = (ROLL + DRAG * v * v + (throttle > 0 ? 0 : ENGINE * Math.min(1, a / 6)) + (grass ? .0125 * v * v : 0)), hill = 9.8 * Math.sin(this.pitch);
     
     // at a walking pace, and in reverse, the wheels simply roll where they point
@@ -104,6 +104,43 @@ export class CarPhysics {
     return d;
   }
 
+  /** The first driving model, kept as it was: grippy, instant, and easy to throw about. Returns [forward speed, sideways speed]. */
+  classic(dt, f, l, throttle, steerInput, grass) {
+    this.braking = false;
+    if (!this.airborne) {
+      if (throttle > 0) {
+        if (f < -0.3) { f += 48 * dt; this.braking = true; }
+        else f += 25 * Math.max(0, 1 - Math.pow(Math.max(0, f) / (grass ? 24 : TOP_SPEED), 1.7)) * dt;
+      } else if (throttle < 0) {
+        if (f > 0.3) { f = Math.max(0, f - 48 * dt); this.braking = true; }
+        else f -= 17 * Math.max(0, 1 - Math.abs(Math.min(0, f)) / 14) * dt;
+      } else {
+        const d = (3.5 + Math.abs(f) * 0.28) * dt; f = Math.abs(f) <= d ? 0 : f - Math.sign(f) * d;
+      }
+      if (grass && Math.abs(f) > 24) f -= Math.sign(f) * 22 * dt;
+    }
+
+    this.steer += (steerInput - this.steer) * (1 - Math.exp(-(steerInput ? 7 : 11) * dt));
+    const a = Math.abs(f), grip = 44;
+    // Holding a sharp turn at speed loosens the tyres; straightening up lets them bite again
+    const ramp = (v, lo, hi) => { const t = clamp((v - lo) / (hi - lo), 0, 1); return t * t * (3 - 2 * t); };
+    const loose = this.airborne || f < 0 ? 0 : ramp(Math.abs(this.steer), 0.6, 0.97) * ramp(a, 11, 20) * (this.braking ? 1 : 0.85);
+    this.drift += (loose - this.drift) * (1 - Math.exp(-(loose > this.drift ? 9 : 4) * dt));
+    const want = Math.sign(f) * this.steer * Math.min(a / 6.2, grip / Math.max(a, 1)) * (1 + 0.22 * this.drift);
+    this.yawRate += (want - this.yawRate) * (1 - Math.exp(-(this.airborne ? 0.5 : 10) * dt));
+    this.yaw += this.yawRate * dt;
+
+    if (!this.airborne) {
+      const kept = l * Math.exp(-(9 - 6.9 * this.drift) * dt);
+      if (throttle > 0 && f > 0 && f < TOP_SPEED) f += Math.abs(l - kept) * 0.1 * this.drift;   // power carries the car out of the slide
+      l = kept;
+    }
+    this.wheel = undefined; return [f, l];
+  }
+
+  /** Change between the two driving models, also on the move. */
+  setMode(old) { this.old = old; this.drift = this.pedal = this.gas = this.wait = this.shift = this.push = this.slideF = this.slideR = 0; this.wheel = old ? undefined : 0; }
+
   step(dt, throttle, steerInput) {
     const x0 = this.x, z0 = this.z, yaw0 = this.yaw;
     const g0 = this.ground(this.x, this.z, this.y + REACH);
@@ -111,11 +148,12 @@ export class CarPhysics {
     let f = this.vx * s + this.vz * c, l = this.vx * c - this.vz * s;   // forward, left
     const grass = !this.airborne && g0.kind === 'grass'; this.kind = g0.kind;
 
-    this.controls(dt, throttle, steerInput, f, Math.hypot(f, l));
-    if (this.airborne) { this.yawRate *= Math.exp(-.5 * dt); this.yaw += this.yawRate * dt; this.push *= Math.exp(-6 * dt); }
+    if (this.old) [f, l] = this.classic(dt, f, l, throttle, steerInput, grass);
+    else { this.controls(dt, throttle, steerInput, f, Math.hypot(f, l)); if (this.airborne) { this.yawRate *= Math.exp(-.5 * dt); this.yaw += this.yawRate * dt; this.push *= Math.exp(-6 * dt); }
     else for (let i = 0; i < 4; i++) { [f, l] = this.tyres(dt / 4, f, l, throttle, grass); this.yaw += this.yawRate * dt / 4; }
-    this.slip = l; this.drift = ramp(Math.abs(Math.atan2(l, Math.max(4, Math.abs(f)))), .1, .4) * ramp(Math.hypot(f, l), 5, 10);
-    const s2 = Math.sin(this.yaw), c2 = Math.cos(this.yaw), wxv = this.airborne ? this.vx : s2 * f + c2 * l, wzv = this.airborne ? this.vz : c2 * f - s2 * l;
+    this.drift = ramp(Math.abs(Math.atan2(l, Math.max(4, Math.abs(f)))), .1, .4) * ramp(Math.hypot(f, l), 5, 10); }
+    this.slip = l;
+    const s2 = Math.sin(this.yaw), c2 = Math.cos(this.yaw), wxv = this.airborne && !this.old ? this.vx : (this.old ? s * f + c * l : s2 * f + c2 * l), wzv = this.airborne && !this.old ? this.vz : (this.old ? c * f - s * l : c2 * f - s2 * l);
     this.vx = wxv; this.vz = wzv;
     this.x += this.vx * dt; this.z += this.vz * dt;
 
@@ -202,7 +240,8 @@ export async function createCarModel(colour, own = false) {
       surge += (acc - surge) * (1 - Math.exp(-14 * dt));
       // the body rides on springs: it dives, squats and leans, and settles with a small sway
       const nod = clamp(-surge * .0026, -.05, .055), lean = clamp((p.yawRate || 0) * v * .0034, -.08, .08);
-      for (let t = Math.min(dt, .1); t > 1e-6; t -= 1 / 120) { const h = Math.min(t, 1 / 120); dPitch += ((nod - bodyPitch) * 150 - dPitch * 14) * h; bodyPitch += dPitch * h; dRoll += ((lean - bodyRoll) * 130 - dRoll * 13) * h; bodyRoll += dRoll * h; }
+      if (p.old) { const k = 1 - Math.exp(-9 * dt); bodyPitch += (clamp(-acc * .0011, -.05, .06) - bodyPitch) * k; bodyRoll += (clamp(p.yawRate * v * .0019, -.085, .085) - bodyRoll) * k; dPitch = dRoll = 0; }
+      else for (let t = Math.min(dt, .1); t > 1e-6; t -= 1 / 120) { const h = Math.min(t, 1 / 120); dPitch += ((nod - bodyPitch) * 150 - dPitch * 14) * h; bodyPitch += dPitch * h; dRoll += ((lean - bodyRoll) * 130 - dRoll * 13) * h; bodyRoll += dRoll * h; }
       body.rotation.set(bodyPitch, 0, bodyRoll);
       for (const w of wheels) {
         w.spin.rotation.x = (w.spin.rotation.x + v * dt / (0.3 * SCALE)) % (Math.PI * 2);

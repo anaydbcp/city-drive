@@ -57,7 +57,7 @@ export class Courier {
   /** Driving into the circle is enough, at any speed. */
   step(dt, me) {
     if (this.world && (this.restock -= dt) <= 0) this.refill(me);
-    if (this.course) this.inside = Courier.inside(this.course, me) ? this.course : null;   // a race: the parcels can wait
+    if (this.course) this.inside = this.course.length === 1 && Courier.inside(this.course[0], me) ? this.course[0] : null;   // a race: the parcels can wait
     else { const at = this.inside = this.sites().find(s => Courier.inside(s, me)) || null; if (at) { if (this.job) this.drop(); else this.take(this.offers.find(o => o.from === at)); } }
     if ((this.think -= dt) <= 0) { this.think = .1; this.guide(me, .1); }
   }
@@ -71,12 +71,18 @@ export class Courier {
       let k = T.at, kd = 1e9; for (let i = Math.max(0, T.at - 3); i < Math.min(T.pts.length, T.at + 14); i++) { const p = T.pts[i], d = (p.x - me.x) ** 2 + (p.z - me.z) ** 2 + (Math.abs(p.y - me.y) > 4 ? 1e4 : 0); if (d < kd) { kd = d; k = i; } }
       T.at = k; const p = T.pts[k], v = Math.hypot(me.vx, me.vz); this.off = kd > 81 || v > 3 && (me.vx * p.ux + me.vz * p.uz) / v < -.3 ? this.off + dt : 0; lost = this.off > .4;
     }
-    if (this.course) { if (this.target !== this.course) { this.target = this.course; lost = true; } }
+    if (this.course) { if (this.target !== this.course[0]) { lost ||= !T || T.via !== this.target; this.target = this.course[0]; } }   // course: the places still to pass, the finish last
     else if (!this.job && this.offers.length) {   // the nearest parcel, without changing its mind at every corner
       if (lost || (this.compare = (this.compare || 0) - dt) <= 0) { this.compare = 2; const a = this.lane(me, 14); if (a) { const near = this.handy(me), known = near.filter(n => n.o.from.field), next = near.find(n => !n.o.from.field); if (next && (!this.target || known.length)) { known.push(next); if (known.length < near.length) this.compare = .15; }   // working out the way to a place takes a moment: one at a time
         if (this.target && !known.some(n => n.o.from === this.target)) known.push({ o: { from: this.target }, k: 1 }); const d = new Map(known.map(n => [n.o.from, this.toGo(a, n.o.from) * n.k])), best = [...d].sort((p, q) => p[1] - q[1])[0]; if (best && (!d.has(this.target) || best[1] < d.get(this.target) * .65)) { if (this.target !== best[0]) lost = true; this.target = best[0]; } } }
     } else if (this.job && this.target !== this.job.to) { this.target = this.job.to; lost = true; }
-    if (!lost || !this.target) return; const a = this.lane(me, 14); if (!a) { if (this.off > 1.5) this.trail = null; return; } this.off = 0; this.trail = this.lay(a, this.target);
+    if (!lost || !this.target) return; const a = this.lane(me, 14); if (!a) { if (this.off > 1.5) this.trail = null; return; } this.off = 0; this.trail = this.course ? this.route(a, this.course) : this.lay(a, this.target);
+  }
+  /** One trail through several places in turn. */
+  route(a, sites) {
+    const legs = []; for (const site of sites) { const T = this.lay(a, site); if (!T) return null; legs.push(T.pts); a = { link: T.end, s: site.s }; }
+    let more = 0; for (let i = legs.length - 1; i >= 0; i--) { if (i < legs.length - 1) { legs[i].pop(); for (const p of legs[i]) p.left += more; } more = legs[i][0].left; }
+    return { pts: legs.flat(), at: 0, site: sites.at(-1), via: sites[0] };
   }
   lay(a, site) {
     const total = this.toGo(a, site); if (total > 1e8) return null; const way = [a.link]; let l = a.link; if (!(site.lanes.includes(a.link) && a.s <= site.s + 2)) do { l = l.next.reduce((b, n) => (site.field.get(n) ?? 1e9) < (site.field.get(b) ?? 1e9) ? n : b); way.push(l); } while (!site.lanes.includes(l) && way.length < 900);
@@ -84,6 +90,6 @@ export class Courier {
     const pts = [], q = {}; let left = total + a.s; way.forEach((l, i) => {
       const end = i === way.length - 1 ? -.5 : (left - l.len) / STEP; for (let k = Math.floor((i ? left : total + STEP) / STEP); k > end; k--) { const s = Math.max(0, left - k * STEP); pointOn(l, s, q); const n = Math.hypot(q.dx, q.dz) || 1; pts.push({ x: q.x, y: q.y, z: q.z, ux: q.dx / n, uz: q.dz / n, left: k * STEP }); } left -= l.len;
     });
-    return pts.length ? { pts, at: 0, site } : null;
+    return pts.length ? { pts, at: 0, site, end: way.at(-1) } : null;
   }
 }

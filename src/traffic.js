@@ -106,11 +106,13 @@ export function conflicts(a, b) {   // do two movements come close enough to tou
 
 const angle = a => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
 
+/** What a police car can do, to suit the way the player's car drives. */
+export const PURSUIT = { new: { pull: 10, power: 240, turn: 17, most: 2.6, stop: 19 }, old: { pull: 22, power: 1e9, turn: 27, most: 3, stop: 30 } };
 export class Traffic {
   /** models: [{ half: length / 2, wide: width / 2, mass }]; ground(x, z, yMax) -> {y}; solid: collision world */
   constructor(net, models, { count = 60, ground = null, solid = null, random = Math.random, near = 90, far = 330, parked = [] } = {}) {
     Object.assign(this, buildLanes(net), { models, count, ground, solid, random, near, far, time: 0, cars: [], events: [] });
-    this.chase = { pull: 10, power: 240, turn: 17 };   // what a police car can do: a little less than the player's car
+    this.chase = PURSUIT.new;
     this.spawnable = this.links.filter(l => !l.junction && l.len > 10);
     this.uid = 0; this.guests = []; this.others = []; this.about = this.cars; this.obstacles = []; this.parked = parked; this.rush = [];
     this.weights = models.map(m => m.weight ?? 1); this.total = this.weights.reduce((a, b) => a + b, 0);
@@ -464,9 +466,9 @@ export class Traffic {
       }
       const err = angle(dir + car.bend - car.yaw), sharp = Math.abs(err); want = aim.v * Math.max(.22, Math.cos(Math.min(1.45, sharp))); if (car.run < Math.min(D - 1, 4 + f * .3)) want = Math.min(want, 7);   // something in the way, not just a short way to go
       car.jam = Math.abs(f) < 1.2 && aim.v > 3 ? car.jam + dt : 0; if (car.jam > .6) { car.reverse = .9; car.jam = 0; car.swing = -Math.sign(err) || 1; }
-      if (car.reverse > 0) { car.reverse -= dt; want = -8; turn = car.swing * 1.6; } else turn = Math.max(-1, Math.min(1, err * 3.2)) * Math.min(2.6, this.chase.turn / Math.max(5, Math.abs(f))) * Math.min(1, Math.abs(f) / 3);
+      if (car.reverse > 0) { car.reverse -= dt; want = -8; turn = car.swing * 1.6; } else turn = Math.max(-1, Math.min(1, err * 3.2)) * Math.min(this.chase.most, this.chase.turn / Math.max(5, Math.abs(f))) * Math.min(1, Math.abs(f) / 3);
     }
-    f += Math.max(-19 * dt, Math.min(Math.min(this.chase.pull, this.chase.power / Math.max(1, Math.abs(f))) * dt, want - f));
+    f += Math.max(-this.chase.stop * dt, Math.min(Math.min(this.chase.pull, this.chase.power / Math.max(1, Math.abs(f))) * dt, want - f));
     l *= Math.exp(-6.5 * dt); car.w *= Math.exp(-5 * dt); car.yaw += (turn + car.w) * dt; car.slip = Math.abs(l) + Math.abs(turn) * Math.max(0, f - 14) * .16; car.brake = want < f - 2; car.blink = 0; car.acc = 0;
     const S = Math.sin(car.yaw), C = Math.cos(car.yaw), x0 = car.x, z0 = car.z; car.vx = S * f + C * l; car.vz = C * f - S * l; car.x += car.vx * dt; car.z += car.vz * dt;
     if (this.solid) for (const o of [car.half - car.wide, 0, car.wide - car.half]) { const h = this.solid.hit(car.x + S * o, car.z + C * o, car.wide, car.y, 1.8); if (!h) continue; car.x += h.nx * h.depth; car.z += h.nz * h.depth; const vn = car.vx * h.nx + car.vz * h.nz; if (vn < 0) { car.vx -= 1.15 * vn * h.nx; car.vz -= 1.15 * vn * h.nz; if (vn < -5) this.events.push({ type: 'wall', car, x: car.x + S * o - h.nx * car.wide, y: car.y + .8, z: car.z + C * o - h.nz * car.wide, power: -vn }); } }

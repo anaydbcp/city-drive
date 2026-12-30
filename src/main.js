@@ -4,16 +4,17 @@ import { MODEL_LIST, TRAFFIC_MODELS, FLEET, buildCity } from './city.js';
 import { CarPhysics, createCarModel, TOP_SPEED } from './car.js';
 import { Sky, createWater, createPipeline } from './world.js';
 import { U, Glow, skyAt } from './lighting.js';
-import { Traffic, pointOn } from './traffic.js';
+import { Traffic, PURSUIT, pointOn } from './traffic.js';
 import { Services } from './services.js';
 import { Wanted } from './wanted.js';
 import { Bill } from './bill.js';
 import { Stats } from './stats.js';
 import { Mirror } from './mirror.js';
 import { Net } from './net.js';
-import { Others, outline, PAINT } from './others.js';
+import { Others, PAINT } from './others.js';
 import { Race } from './race.js';
 import { RaceView } from './raceview.js';
+import { Menu } from './menu.js';
 import { Courier } from './courier.js';
 import { CourierView } from './courierview.js';
 import { Life, registerStreetModels } from './life.js';
@@ -36,7 +37,7 @@ kinds.forEach((k, i) => Object.assign(k, { role: FLEET[i][1], weight: FLEET[i][2
 const sky = new Sky(renderer, scene), waterTime = createWater(scene, -2.6);
 const city = buildCity(scene), props = city.buildProps();
 const car = new CarPhysics(city.ground, city.solid, wx(5), wz(21) + 0.15 * T, Math.PI / 2);
-const model = await createCarModel(PAINT, true); model.root.traverse(o => { if (o.isMesh) o.renderOrder = 1.8; }); outline(model); scene.add(model.root);   // after the outlines of other players
+const model = await createCarModel(PAINT, true); scene.add(model.root);
 const smoke = createSmoke(city.smoke), lampView = createLampView(scene, city.bulbs), signals = new SignalView(scene, city.signals);
 const skids = new Skids(scene), dust = new Particles(scene, city.ground), shake = new Shake(), sound = new Sound(), ownGlow = new Glow(scene, 72);
 const trains = new Trains(scene, city.lines), boats = new Boats(scene, city.boats.fleet, city.boats.level), trainGlow = new Glow(scene, 40);
@@ -95,11 +96,11 @@ const net = new Net(WORLD === 'off' ? null : WORLD, kinds, {
 wanted.onCharge = a => net.charge(a);
 // ---- a race against whoever is alongside. The police sit it out, the parcels wait
 let warp = false; const raceView = new RaceView(sound), race = new Race(courier, {
-  say: m => net.say({ t: 'x', k: 'race', ...m }), clock: () => net.clock, id: () => net.id, busy: () => !!(bust || services.hunt || wanted.frozen),
-  begin(p) {
-    push.t = 0; line(p); warp = true; for (const c of [...traffic.cars]) if (Math.hypot(c.x - car.x, c.z - car.z) < 60 && Math.abs(c.y - car.y) < 6) traffic.remove(c); report(true);
+  say: m => net.say({ t: 'x', k: 'race', ...m }), clock: () => net.clock, id: () => net.id, busy: () => !!(bust || services.hunt || wanted.frozen), mode: () => menu.old,
+  begin(p, old) {
+    push.t = 0; drive(old); line(p); warp = true; for (const c of [...traffic.cars]) if (Math.hypot(c.x - car.x, c.z - car.z) < 60 && Math.abs(c.y - car.y) < 6) traffic.remove(c); report(true);
   },
-  end(result) { raceView.end(result); report(true); },
+  end(result) { drive(menu.old); raceView.end(result); report(true); },
 });
 /** Put the car on the starting line. */
 const line = p => { car.x = p.x; car.y = p.y; car.z = p.z; car.yaw = p.yaw; car.vx = car.vz = car.vy = car.yawRate = car.steer = car.slip = car.pitch = car.roll = car.push = 0; car.airborne = false; px = car.x; py = car.y; pz = car.z; pyaw = car.yaw; };
@@ -144,7 +145,8 @@ function arrest(dt) {
 // ---- input: WASD or arrow keys to drive, space for the mirror
 const KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'mirror' };
 let lastKey = performance.now(); const held = new Set(), on = d => !(bust?.mine && bust.t < 4.6) && [...held].some(k => KEYS[k] === d);   // no driving while under arrest
-addEventListener('keydown', e => { lastKey = performance.now(); if (e.code === 'KeyE' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) race.ask(car); if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
+const drive = old => { car.setMode(old); traffic.chase = PURSUIT[old ? 'old' : 'new']; }, menu = new Menu(old => { if (!race.on) drive(old); });   // a change during a race counts from the end of it
+addEventListener('keydown', e => { lastKey = performance.now(); if (menu.key(e)) return; if (e.code === 'KeyE' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) race.ask(car); if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
 addEventListener('keyup', e => { held.delete(e.code); if (e.key === 'Meta') held.clear(); });
 addEventListener('blur', () => held.clear());
 document.addEventListener('visibilitychange', () => { if (document.hidden) { held.clear(); race.quit(); net.say({ t: 'away' }); } net.hidden = document.hidden; sound.pause(document.hidden); });
@@ -208,7 +210,7 @@ function impact(x, y, z, vx, vz, power, metal) {
 const WHEELS = [[1.02, .82], [1.02, -.82], [-1.02, .82], [-1.02, -.82]]; let puffT = 0;
 function tyres(dt) {
   const s = Math.sin(car.yaw), c = Math.cos(car.yaw), v = Math.abs(car.speed), grip = !car.airborne, soft = car.kind === 'grass';
-  const pace = Math.min(1, Math.hypot(car.vx, car.vz) / 9), slide = Math.max(0, car.slideR - 1.15) * .75 * pace, scrub = Math.max(0, car.slideF - 1.3) * .5 * pace, stop = car.braking && v > 6 ? Math.max(0, car.pedal - .72) * 2.7 : 0, spin = on('up') && car.speed > .3 && car.speed < 8 ? .7 * (1 - car.speed / 9) : 0; car.squeal = grip && !soft ? Math.min(1, Math.max(slide * 1.2, scrub, stop * .8, spin)) : 0;
+  const pace = Math.min(1, Math.hypot(car.vx, car.vz) / 9), before = Math.max(0, Math.abs(car.slip) - 3.3) / 5, slide = car.old ? before : Math.max(0, car.slideR - 1.15) * .75 * pace, scrub = car.old ? before : Math.max(0, car.slideF - 1.3) * .5 * pace, stop = car.braking && v > 6 ? car.old ? .75 : Math.max(0, car.pedal - .72) * 2.7 : 0, spin = on('up') && car.speed > .3 && car.speed < 8 ? .7 * (1 - car.speed / 9) : 0; car.squeal = grip && !soft ? Math.min(1, Math.max(slide * (car.old ? 1.3 : 1.2), scrub, stop * .8, spin)) : 0;
   WHEELS.forEach(([f, l], i) => { const k = grip ? Math.min(1, Math.max(i > 1 ? slide : scrub, stop, i > 1 ? spin : 0)) : 0, x = car.x + s * f + c * l, z = car.z + c * f - s * l; skids.mark('p' + i, x, k > .06 ? city.ground(x, z, car.y + 1.6).y : car.y, z, soft && v > 5 ? .35 : k, time); });
   puffT += dt; if (puffT > .028) { puffT = 0; for (const [f, l] of WHEELS.slice(2)) { const x = car.x + s * f + c * l, z = car.z + c * f - s * l; if (car.squeal > .22 && Math.random() < car.squeal + .2) dust.smoke(x, car.y, z, car.vx, car.vz, car.squeal * 1.1); if (grip && soft && v > 6) dust.smoke(x, car.y, z, car.vx, car.vz, Math.min(1, v / 22), [.72, .66, .48]); } }
   for (const o of crowd) if (o.squeal > .1 && !o.airborne && Math.hypot(o.x - car.x, o.z - car.z) < 130) { const S = Math.sin(o.yaw), C = Math.cos(o.yaw); WHEELS.forEach(([f, l], i) => { const x = o.x + S * f + C * l, z = o.z + C * f - S * l; skids.mark('o' + o.id + i, x, o.y, z, o.squeal, time); if (i > 1 && Math.random() < dt * 36 * o.squeal) dust.smoke(x, o.y, z, o.vx, o.vz, o.squeal * 1.1); }); }
@@ -311,7 +313,7 @@ function frame(now) {
 const sample = await others.sample(); draw(0, true); scene.remove(sample); canvas.classList.add('ready'); requestAnimationFrame(frame);
 
 if (import.meta.env.DEV) window.__drive = {
-  net, race, others, services, wanted, bill, tally, mirror, courier, courierView, get bust() { return bust; }, life, parked, trains, boats, car, city, props, composer, camera, renderer, scene, held, THREE, cam, sky, traffic, dust, skids, shake, sound, stats, trafficView, signals, U,
+  net, race, menu, others, services, wanted, bill, tally, mirror, courier, courierView, get bust() { return bust; }, life, parked, trains, boats, car, city, props, composer, camera, renderer, scene, held, THREE, cam, sky, traffic, dust, skids, shake, sound, stats, trafficView, signals, U,
   pause(v) { paused = v; }, get ratio() { return ratio; }, get time() { return time; },
   /** Advance deterministically without waiting for real time. */
   run(sec, keys = []) { held.clear(); keys.forEach(k => held.add(k)); for (let i = 0; i < Math.round(sec * 120); i++) simulate(); held.clear(); },
