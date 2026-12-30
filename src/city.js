@@ -1,10 +1,13 @@
 import * as THREE from 'three';
 import { mergeGeometries, mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js';
-import { T, RISE, LEVELS, wx, wz, cellX, cellZ, CX, CZ, DX, DZ, key, unkey, buildNetwork, coastline, insidePolygon, isAvenue, LAUNCHES } from './network.js';
+import { T, RISE, LEVELS, wx, wz, cellX, cellZ, CX, CZ, DX, DZ, key, unkey, buildNetwork, coastlines, insidePolygon, isAvenue, LAUNCHES } from './network.js';
 import { models, material, bounds, Instancer, heightmap, sampleHeight, footprint } from './assets.js';
 import { Colliders } from './collide.js';
 import { lit, bakeLamps, bakeSky } from './lighting.js';
 import { buildLanes } from './traffic.js';
+import { WRECKAGE } from './wreckage.js';
+import { onFlow, flowCells, HALF, DECK } from './flow.js';
+import { layFlows, lighthouse } from './flowview.js';
 import { LINES, MILLS, UNDER, TRAIN, buildLine, lineCells } from './rail.js';
 import { layRails } from './railview.js';
 import { buildHarbours, HARBOUR_MODELS } from './harbour.js';
@@ -17,7 +20,7 @@ const range = (a, b) => Array.from({ length: b - a + 1 }, (_, i) => a + i);
 
 const BUILDINGS = 'abcdefghijklmnopqrst'.split('').map(c => 'industrial/building-' + c);
 const VEHICLES = ['taxi', 'van', 'truck', 'suv', 'suv-luxury', 'hatchback-sports', 'delivery', 'police', 'garbage-truck', 'truck-flat', 'delivery-flat', 'ambulance', 'firetruck'].map(n => 'cars/' + n);
-const PROPS = ['cars/cone', 'cars/box', 'roads/construction-barrier', 'roads/construction-light'];
+const PROPS = [...WRECKAGE, 'cars/cone', 'cars/box', 'roads/construction-barrier', 'roads/construction-light'];
 const SHOPS = 'abcdefghijk'.split('').map(c => 'commercial/building-' + c), BLOCKS = 'eijklmn'.split('').map(c => 'commercial/building-' + c), SKY = 'abcde'.split('').map(c => 'commercial/building-skyscraper-' + c);
 // Where each house has its front door and garage, measured along the front of the model
 const HOUSES = { a: [0], b: [.25], c: [0, -.41], d: [.17, -.64], e: [0], f: [.06, -.34], g: [-.07], h: [0], i: [.4, -.4], j: [-.03], k: [-.19], l: [-.25], m: [.06, -.33], n: [-.13, .46], o: [.4, -.41], p: [.4, -.36], q: [0, -.42], r: [-.14], s: [-.04, -.44], t: [0], u: [.07, .46] };
@@ -54,9 +57,12 @@ const inject = (s, decl, colour) => { s.fragmentShader = s.fragmentShader.replac
 export function buildCity(scene) {
   let seed = 20260; const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
   const pick = a => a[Math.floor(rnd() * a.length)], between = (a, b) => a + (b - a) * rnd();
-  const net = buildNetwork(), lanes = buildLanes(net), poly = coastline(), solid = new Colliders(), inst = new Instancer(), M = new THREE.Matrix4(), Q = new THREE.Quaternion();
+  const net = buildNetwork(), lanes = buildLanes(net), polys = coastlines(), onLand = (x, z) => polys.some(p => insidePolygon(x, z, p)), solid = new Colliders(), inst = new Instancer(), M = new THREE.Matrix4(), Q = new THREE.Quaternion();
   const place = (x, y, z, k, s = 1, sy = s) => M.compose(V(x, y, z), Q.setFromAxisAngle(UP, k * Math.PI / 2), V(s, sy, s));
-  const { topAt, roadAt, solidAt, floorAt, inSpiral } = net;
+  const { topAt, roadAt, solidAt, floorAt, inSpiral, flows } = net;
+  const overs = new Map(); for (const f of flows) for (const [k, runs] of flowCells(f)) { if (!overs.has(k)) overs.set(k, []); for (const [a, b] of runs) overs.get(k).push({ flow: f, a, b, low: Math.min(...f.Y.slice(a, b + 1)) - 1 }); }
+  /** Height of the lowest open road over a spot (or within `m` metres of it) above `y`, or null. */
+  const flowAt = (x, z, m = 0, y = -99) => { let h = null; for (const [a, b] of m ? [[0, 0], [m, 0], [-m, 0], [0, m], [0, -m]] : [[0, 0]]) for (const o of overs.get(key(cellX(x + a), cellZ(z + b))) || []) { const q = onFlow(o.flow, o.a, o.b, x + a, z + b); if (q && q[0] > y && (h === null || q[0] < h)) h = q[0]; } return h; };
   const SMALL = { range: 230 }, MID = { range: 420 };
   const lamps = [], bulbs = [], signals = [];
   const lines = LINES.map(buildLine), rails = new Map(); for (const l of lines) for (const [k, [a, b]] of lineCells(l)) { const e = rails.get(k); rails.set(k, e ? [Math.min(e[0], a), Math.max(e[1], b)] : [a, b]); }
@@ -116,17 +122,18 @@ export function buildCity(scene) {
 
   // ------------------------------------------------- the lie of the land
   const land = new Set(), grass = new Set(), plates = [];   // plates: [level, x, z] flat ground beside the roads
-  const PARKS = [[28, 22, 32, 27], [5, 22, 8, 27], [46, 22, 52, 27], [28, 2, 32, 7], [40, 35, 49, 38], [54, -3, 59, 3], [-10, 9, -6, 13], [61, 22, 66, 27], [-4, 35, 3, 38], [21, 9, 23, 13]];
-  const HILL_PARKS = [[3, 58, 9, 62, 14], [2, -6, 27, -4, 30], [1, 3, -10, 5, -8], [1, -4, -14, -1, -11], [2, 40, 17, 41, 19], [1, 54, 6, 54, 19], [1, 59, 19, 66, 19]];
-  const inCity = (x, z) => x > -11 && x < 67 && z > -15 && z < 39 && !(x < -5 && z < -11) && !(x > 60 && z < -11);
+  const PARKS = [[28, 22, 32, 27], [5, 22, 8, 27], [46, 22, 52, 27], [28, 2, 32, 7], [40, 35, 49, 38], [54, -3, 59, 3], [-10, 9, -6, 13], [61, 22, 66, 27], [-4, 35, 3, 38], [21, 9, 23, 13], [11, 73, 16, 79], [31, 78, 39, 79], [25, -41, 28, -39], [36, -37, 39, -35]];
+  const HILL_PARKS = [[3, 58, 9, 62, 14], [2, -6, 27, -4, 30], [1, 3, -10, 5, -8], [1, -4, -14, -1, -11], [2, 40, 17, 41, 19], [1, 54, 6, 54, 19], [1, 59, 19, 66, 19], [3, 27, 71, 33, 73], [2, 23, 69, 26, 71], [2, 34, 73, 37, 75], [1, 31, -41, 33, -35], [2, 44, -41, 46, -35]];
+  const inCity = (x, z) => z > 40 ? x > 10 && x < 45 && z > 64 && z < 80 : z < -20 ? x > 24 && x < 48 && z > -42 && z < -34 : x > -11 && x < 67 && z > -15 && z < 39 && !(x < -5 && z < -11) && !(x > 60 && z < -11);
   const lawn = (l, x, z) => l ? HILL_PARKS.some(([q, a, b, c, d]) => q === l && x >= a && x <= c && z >= b && z <= d) : !inCity(x, z) || PARKS.some(([a, b, c, d]) => x >= a && x <= c && z >= b && z <= d);
   const cellKey = (l, x, z) => l * 1e6 + key(x, z), flatCell = new Map();
   // A patchwork of neighbourhoods: Downtown, Shops, Homes and Works, each turning up in many places and never beside itself for long
   const seeds = ['HWSHDSHW', 'SDHSWHSD', 'WHSDSDHS', 'HSWDDSWH', 'SWHSWHDS', 'WSDHSWSH'].flatMap((row, j) => [...row].map((kind, i) => ({ kind, x: [-7, 3, 13, 23, 33, 43, 53, 63][i] + ((i * 7 + j * 5) % 5 - 2) * .9, z: [-11, -2, 7, 16, 25, 34][j] + ((i * 3 + j * 11) % 5 - 2) * .7, tint: (i * 5 + j * 3) % 12 })));
-  const nearest = (x, z, up) => { let b = null, m = 1e9; for (const s of seeds) { const d = Math.hypot(s.x - x, (s.z - z) * 1.1); if (d < m) { m = d; b = s; } } return up && b.kind === 'W' ? { ...b, kind: 'H' } : b; };
+  seeds.push(...[['H', 14, 67], ['S', 25, 65.5], ['D', 36, 65.5], ['H', 43, 68], ['S', 43, 77], ['H', 25, 78.5], ['H', 20, 70], ['S', 36, 70], ['D', 28, -36], ['H', 28, -40], ['S', 38, -40], ['H', 46, -36]].map(([kind, x, z], i) => ({ kind, x, z, tint: i * 5 % 12 })));   // the islands are for living and shopping, with no works
+  const nearest = (x, z, up) => { let b = null, m = 1e9; for (const s of seeds) { if ((s.z > 50) !== (z > 50) || (s.z < -20) !== (z < -20)) continue; const d = Math.hypot(s.x - x, (s.z - z) * 1.1); if (d < m) { m = d; b = s; } } return up && b.kind === 'W' ? { ...b, kind: 'H' } : b; };
   const hoods = new Map(), hood = (l, x, z) => hoods.get(cellKey(l, x, z)), kindAt = (l, x, z) => hood(l, cellX(x), cellZ(z))?.kind || 'W';
   const tops = new Quads(), walls = new Quads(), t = T / 2, GREEN = col(0x7fb35a), PAVE = col(0xa7abc4), KERB = col(0xc3c5e4), WARM = col(0xb9b0b4), TURF = col(0x8bbd62), PLAZA = col(0xb4b2c2);
-  for (let x = -14; x <= 70; x++) for (let z = -18; z <= 43; z++) if ([-.5, .5].every(a => [-.5, .5].every(b => insidePolygon(x + a, z + b, poly)))) land.add(key(x, z));
+  for (const poly of polys) { const xs = poly.map(p => p[0]), zs = poly.map(p => p[1]); for (let x = Math.floor(Math.min(...xs)); x <= Math.max(...xs); x++) for (let z = Math.floor(Math.min(...zs)); z <= Math.max(...zs); z++) if ([-.5, .5].every(a => [-.5, .5].every(b => insidePolygon(x + a, z + b, poly)))) land.add(key(x, z)); }
   const cellsAll = [...new Set([...land, ...net.top.keys()])];
   {   // whole blocks share one character; only very large ones are divided
     const flat = k => { const [x, z] = unkey(k), l = topAt(x, z); return !roadAt(l, x, z) && !lawn(l, x, z); }, seen = new Set();
@@ -138,6 +145,15 @@ export function buildCity(scene) {
     }
   }
   const WALK = 2.4;   // pavement in front of lawns
+  /** One tile of flat ground: turf or paving, with a pavement along any road beside it and a kerb. */
+  const plate = (k, l, x, z, c) => {
+    const X = wx(x), Z = wz(z), y = l * RISE;
+    const soft = c === GREEN || c === TURF, near = (a, b) => soft && !!roadAt(l, x + a, z + b), xs = [X - t, X - t + WALK, X + t - WALK, X + t], zs = [Z - t, Z - t + WALK, Z + t - WALK, Z + t];
+    const walk = [0, 1, 2].map(j => [0, 1, 2].map(i => near(i - 1, 0) && i !== 1 || near(0, j - 1) && j !== 1 || near(i - 1, j - 1) && i !== 1 && j !== 1));
+    at(k, { floor: y + CURB, kind: soft ? 'grass' : 'paved', walk: walk.flat().some(Boolean) && { walk, X, Z } }); plates.push([l, x, z]); flatCell.set(cellKey(l, x, z), c === GREEN ? 'grass' : c === TURF ? 'yard' : 'paved');
+    if (walk.flat().some(Boolean)) for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) tops.up(xs[i], zs[j], xs[i + 1], zs[j + 1], y + CURB - .012, walk[j][i] ? (l ? WARM : PAVE) : c); else tops.up(X - t, Z - t, X + t, Z + t, y + CURB - .012, c);
+    for (let d = 0; d < 4; d++) { const nx = x + DX[d], nz = z + DZ[d]; if (roadAt(l, nx, nz) || (!l && !land.has(key(nx, nz))) || net.decks[l].has(k) && !floorAt(l, nx, nz)) tops.side(x, z, d, y - .06, y + CURB - .012, soft ? KERB : c); }
+  };
   for (const k of cellsAll) {
     const [x, z] = unkey(k), top = topAt(x, z), X = wx(x), Z = wz(z);
     for (let l = 0; l <= top; l++) {
@@ -146,11 +162,7 @@ export function buildCity(scene) {
       const y = l * RISE, zone = hood(l, x, z)?.kind, c = lawn(l, x, z) ? GREEN : zone === 'H' ? TURF : l ? WARM : zone === 'D' || zone === 'S' ? PLAZA : PAVE;
       if (road) { at(k, { floor: y, kind: 'paved' }); if (l) tops.up(X - t, Z - t, X + t, Z + t, y - .05, WARM); }
       else {
-        const soft = c === GREEN || c === TURF, near = (a, b) => soft && !!roadAt(l, x + a, z + b), xs = [X - t, X - t + WALK, X + t - WALK, X + t], zs = [Z - t, Z - t + WALK, Z + t - WALK, Z + t];
-        const walk = [0, 1, 2].map(j => [0, 1, 2].map(i => near(i - 1, 0) && i !== 1 || near(0, j - 1) && j !== 1 || near(i - 1, j - 1) && i !== 1 && j !== 1));
-        at(k, { floor: y + CURB, kind: soft ? 'grass' : 'paved', walk: walk.flat().some(Boolean) && { walk, X, Z } }); plates.push([l, x, z]); flatCell.set(cellKey(l, x, z), c === GREEN ? 'grass' : c === TURF ? 'yard' : 'paved');
-        if (walk.flat().some(Boolean)) for (let j = 0; j < 3; j++) for (let i = 0; i < 3; i++) tops.up(xs[i], zs[j], xs[i + 1], zs[j + 1], y + CURB - .012, walk[j][i] ? (l ? WARM : PAVE) : c); else tops.up(X - t, Z - t, X + t, Z + t, y + CURB - .012, c);
-        for (let d = 0; d < 4; d++) { const nx = x + DX[d], nz = z + DZ[d]; if (roadAt(l, nx, nz) || (!l && !land.has(key(nx, nz)))) tops.side(x, z, d, y - .06, y + CURB - .012, soft ? KERB : c); }
+        plate(k, l, x, z, c);
       }
     }
     for (let l = 0; l < top; l++) {
@@ -185,27 +197,34 @@ export function buildCity(scene) {
       }
     }
   }
-  buildGround(scene, poly, tops); walls.mesh(scene, wallMat, true);
+  net.decks.forEach((d, l) => { for (const k of d) {   // parks on stilts over the water
+    const [x, z] = unkey(k), X = wx(x), Z = wz(z), y = l * RISE; if (roadAt(l, x, z)) continue; plate(k, l, x, z, GREEN); block(X, y - 1.1, Z, T, 1.12, T, CONCRETE);
+  } });
+  buildGround(scene, polys, tops); walls.mesh(scene, wallMat, true);
 
   const local = (p, x, z) => { const dx = x / T - (p.x - CX), dz = z / T - (p.z - CZ), c = COS[p.k], s = SIN[p.k]; return [dx * c - dz * s, dx * s + dz * c]; };
   const nothing = { y: WATER - 2, kind: 'water' };
+  for (const [k, list] of overs) for (const o of list) at(k, o);
   /** Highest surface at (x, z) that is not above yMax. */
   const ground = (x, z, yMax) => {
     const list = surfaces.get(key(cellX(x), cellZ(z))); let y = -99, kind = '';
     if (list) for (const p of list) {
       if (p.floor !== undefined) { if (p.floor <= yMax && p.floor > y) { y = p.floor; kind = p.kind; if (p.walk) { const f = v => v < WALK - t ? 0 : v > t - WALK ? 2 : 1; if (p.walk.walk[f(z - p.walk.Z)][f(x - p.walk.X)]) kind = 'paved'; } } continue; }
+      if (p.flow) { if (p.low > yMax) continue; const q = onFlow(p.flow, p.a, p.b, x, z); if (q) { const Y = q[0] + (Math.abs(q[1]) > .4 * T ? .02 : .01) * T; if (Y <= yMax && Y > y) { y = Y; kind = 'road'; } } continue; }
       if (p.y > yMax) continue;
       const [lx, lz] = local(p, x, z), h = sampleHeight(p.h, lx, lz); if (h < 0) continue;
       const Y = p.y + h * T + (p.spiral ? spiralRise(lx, lz) * QUARTER : 0); if (Y <= yMax && Y > y) { y = Y; kind = 'road'; }
     }
     if (y > -99) return { y, kind };
-    return insidePolygon(x / T + CX, z / T + CZ, poly) ? { y: 0, kind: 'paved' } : nothing;
+    return onLand(x / T + CX, z / T + CZ) ? { y: 0, kind: 'paved' } : nothing;
   };
   /** Lowest thing overhead, so the camera never pokes through a deck or tunnel roof. */
   const ceiling = (x, z, y) => {
     const cx = cellX(x), cz = cellZ(z), k = key(cx, cz); let c = 1e9; const top = topAt(cx, cz);
     for (let l = 0; l < top; l++) { const v = (l + 1) * RISE - SLAB; if (v > y && roadAt(l, cx, cz)) c = Math.min(c, v); }
-    for (const p of surfaces.get(k) || []) if (p.floor === undefined && !p.ramp && p.y - .5 > y) c = Math.min(c, p.y - .5);
+    for (const p of surfaces.get(k) || []) if (p.floor === undefined && !p.flow && !p.ramp && p.y - .5 > y) c = Math.min(c, p.y - .5);
+    if (overs.has(k)) { const h = flowAt(x, z, 0, y + DECK); if (h !== null) c = Math.min(c, h - DECK); }
+    if (net.decks[1].has(k) && RISE - 1.2 > y) c = Math.min(c, RISE - 1.2);
     if (rails.has(k)) for (const l of lines) for (let i = 0; i < l.N; i += 3) { const q = l.P[i]; if (q[1] - UNDER > y && Math.abs(q[0] - x) < 3.4 && Math.abs(q[2] - z) < 3.4) c = Math.min(c, q[1] - UNDER - .3); }
     return c;
   };
@@ -221,11 +240,11 @@ export function buildCity(scene) {
     o.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); o.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); o.setAttribute('uv', new THREE.Float32BufferAttribute(W, 2));
     return o;
   })();
-  const barrier = (a, b, variant, y0, extra = 0) => {    // a, b: world points with the road to the right of a->b
+  const barrier = (a, b, variant, y0, extra = 0, over = 0) => {    // a, b: world points with the road to the right of a->b
     const d = b.clone().sub(a), flat = Math.hypot(d.x, d.z), n = V(-d.z / flat, 0, d.x / flat), mid = a.clone().add(b).multiplyScalar(0.5);
     M.makeBasis(d.clone().multiplyScalar(1 + extra / flat), V(0, T, 0), n.clone().multiplyScalar(T)).setPosition(mid);
     inst.addGeometry('bar', bar, material('roads', 'colormap', variant), M, null, MID);
-    const o = 0.025 * T; solid.segment(a.x + n.x * o, a.z + n.z * o, b.x + n.x * o, b.z + n.z * o, 0.024 * T, y0, Math.max(a.y, b.y) + 0.08 * T);
+    const o = 0.025 * T; solid.segment(a.x + n.x * o, a.z + n.z * o, b.x + n.x * o, b.z + n.z * o, 0.024 * T, y0, Math.max(a.y, b.y) + 0.08 * T + over);
   };
   const outerArc = range(0, 14).map(i => i / 14 * Math.PI / 2).map(a => [-1 + 2 * Math.sin(a), 1 - 2 * Math.cos(a)]), innerArc = range(0, 10).map(i => (1 - i / 10) * Math.PI / 2).map(a => [-1 + Math.sin(a), 1 - Math.cos(a)]);
   const rampLines = [range(0, 16).map(i => [-1 + i / 8, -.504]), range(0, 16).map(i => [1 - i / 8, .504])];
@@ -238,7 +257,7 @@ export function buildCity(scene) {
   }
   // Railings along every edge of every raised floor
   for (let l = 1; l < LEVELS; l++) {
-    for (const k of new Set([...net.covered[l].keys(), ...net.top.keys()])) {
+    for (const k of new Set([...net.covered[l].keys(), ...net.top.keys(), ...net.decks[l]])) {
       const [x, z] = unkey(k); if (!floorAt(l, x, z) || roadAt(l, x, z)?.ramp) continue;
       const bits = net.conn[l].get(k) || 0, hill = topAt(x, z) >= l;
       for (let d = 0; d < 4; d++) {
@@ -249,14 +268,15 @@ export function buildCity(scene) {
       }
     }
   }
-  for (let i = 0; i < poly.length; i++) {   // quay wall round the whole coast
+  for (const poly of polys) for (let i = 0; i < poly.length; i++) {   // quay wall round the whole coast
     const [ax, az] = poly[i], [bx, bz] = poly[(i + 1) % poly.length], len = Math.hypot(bx - ax, bz - az); if (len < 1e-6) continue;
     const n = Math.max(1, Math.round(len)), f = t => V(wx(ax + (bx - ax) * t), -0.02, wz(az + (bz - az) * t));
-    for (let j = 0; j < n; j++) barrier(f(j / n), f((j + 1) / n), '', -4, len < 1 ? 0.1 : 0);
+    for (let j = 0; j < n; j++) { const m = f((j + .5) / n), low = q => { const h = flowAt(q.x, q.z); return h !== null && h < 3; }; if (low(m)) continue; const a = f(j / n), b = f((j + 1) / n); if (!low(a) && !low(b)) { barrier(a, b, '', -4, len < 1 ? 0.1 : 0); continue; }   // open where a road goes out to sea
+      const cut = (p, q) => { let u = 0, v = 1; for (let i = 0; i < 12; i++) { const c = (u + v) / 2; if (low(p.clone().lerp(q, c))) v = c; else u = c; } return p.clone().lerp(q, u); }; if (low(b)) barrier(a, cut(a, b), '', -4); else barrier(cut(b, a), b, '', -4); }
   }
 
   // ------------------------------- free space, tracked separately per level
-  const G = 2, OX = -672, OZ = -640, GW = 704, occ = range(0, LEVELS - 1).map(() => new Uint8Array(GW * GW).fill(1)), room = range(0, LEVELS - 1).map(() => new Uint8Array(GW * GW).fill(255));   // blocked cells, and the headroom above each
+  const G = 2, OX = -1008, OZ = -1104, GW = 1056, occ = range(0, LEVELS - 1).map(() => new Uint8Array(GW * GW).fill(1)), room = range(0, LEVELS - 1).map(() => new Uint8Array(GW * GW).fill(255));   // blocked cells, and the headroom above each
   const cells = (l, x0, z0, x1, z1, f) => { const o = occ[l]; for (let j = Math.floor((z0 - OZ) / G); j < Math.ceil((z1 - OZ) / G); j++) for (let i = Math.floor((x0 - OX) / G); i < Math.ceil((x1 - OX) / G); i++) if (i >= 0 && j >= 0 && i < GW && j < GW && f(o, j * GW + i) === false) return false; return true; };
   const keep = (l, x0, z0, x1, z1) => cells(l, x0, z0, x1, z1, (o, q) => { o[q] = 1; });
   const free = (l, x0, z0, x1, z1, h = 0) => cells(l, x0, z0, x1, z1, (o, q) => !o[q] && room[l][q] >= h);
@@ -268,6 +288,9 @@ export function buildCity(scene) {
       const a = [wx(x) - t - m, wz(z) - t - m, wx(x) + t + m, wz(z) + t + m]; if (p.spiral || (p.ramp && l === p.layer)) keep(l, ...a);
       else if (l < p.layer) cells(l, ...a, (o, q) => { room[l][q] = Math.min(room[l][q], (p.layer - l) * RISE - 1.6); });
     }
+  }
+  for (const f of flows) for (let i = 0; i <= f.N; i++) {   // nothing may reach up into an open road, or stand where it comes down
+    const x = f.X[i], z = f.Z[i], w = HALF + 1.2; for (let l = 0; l < LEVELS && l * RISE < f.Y[i] + 5; l++) { const h = f.Y[i] - DECK - .6 - l * RISE; cells(l, x - w, z - w, x + w, z + w, (o, q) => { if (h < 2.5) o[q] = 1; else room[l][q] = Math.min(room[l][q], h); }); }
   }
   for (const line of lines) {
     const under = (x, z, w, y) => { for (let l = 0; l < LEVELS && l * RISE < y; l++) cells(l, x - w, z - w, x + w, z + w, (o, q) => { room[l][q] = Math.min(room[l][q], Math.max(0, y - UNDER - 1 - l * RISE)); }); };
@@ -281,7 +304,7 @@ export function buildCity(scene) {
 
   // ---------------------------------------------- columns under the decks
   const columns = [], note = (kind, X, Z, y0, y1, w, d = w) => columns.push({ kind, X, Z, y0, y1, w, d });   // every support, for checking in development
-  const footing = (x, z) => insidePolygon(x, z, poly) ? topAt(Math.round(x), Math.round(z)) * RISE : WATER - 2.5;
+  const footing = (x, z) => onLand(x, z) ? topAt(Math.round(x), Math.round(z)) * RISE : WATER - 2.5;
   const reserve = (X, Z, w, base, y1) => { solid.box(X - w, Z - w, X + w, Z + w, base - 1, y1 - 1.5); for (let l = Math.max(0, Math.round(base / RISE)); l < LEVELS && l * RISE < y1; l++) keep(l, X - w - .3, Z - w - .3, X + w + .3, Z + w + .3); };
   const shaft = (X, Z, y0, y1) => { note('shaft', X, Z, y0, y1, 1.05); M.compose(V(X, (y0 + y1) / 2, Z), Q.identity(), V(1.05, y1 - y0, 1.05)); inst.addGeometry('drum', drum, flatMat, M, CONCRETE); block(X, y0, Z, 3, 1.1, 3, DARK); for (let y = y0 + 9; y < y1 - 5; y += RISE) block(X, y, Z, 2.35, .5, 2.35, CREAM); reserve(X, Z, 1.25, y0, y1); };
   const column = (x, z, y1) => {   // from whatever is below up to y1; short ones use the kit's pillar
@@ -313,12 +336,16 @@ export function buildCity(scene) {
     if (!under && high) { if (((p.k % 2 ? p.z : p.x) + 60) % 3 === 0) carry(p, y1); }
     else if (!under) { if (!pairOnTrack(p, p.x, p.z) && (side || (p.x + p.z) % 2 === 0 || [-1, 1].some(n => pairOnTrack(p, ...along(p, n))))) for (const l of [-.34, .34]) column(...q(0, l), y1); }
     else if (p.name === 'road-straight' && (p.x + p.z) % (high ? 4 : 2) === 0) {   // straddle the road below with a portal frame
-      const legs = [-.68, .68].map(l => q(0, l)); if (legs.some(([x, z]) => { const a = Math.round(x), b = Math.round(z); return between0(a, b, p.layer) || roadAt(topAt(a, b), a, b) || roadAt(p.layer, a, b) || topAt(a, b) >= p.layer || !insidePolygon(x, z, poly); })) continue;
+      const legs = [-.68, .68].map(l => q(0, l)); if (legs.some(([x, z]) => { const a = Math.round(x), b = Math.round(z); return between0(a, b, p.layer) || roadAt(topAt(a, b), a, b) || roadAt(p.layer, a, b) || topAt(a, b) >= p.layer || !onLand(x, z); })) continue;
       for (const [x, z] of legs) column(x, z, y1 - .9); const [a, b] = q(0, 0); note('beam', wx(a), wz(b), y1 - 1.7, y1 - .35, p.k % 2 ? T * .78 : .95, p.k % 2 ? .95 : T * .78); block(wx(a), y1 - 1.7, wz(b), p.k % 2 ? T * 1.56 : 1.9, 1.35, p.k % 2 ? 1.9 : T * 1.56, CONCRETE);
     }
   }
-  const piers = [], railCtx = { piers, scene, inst, block, shaft, solid, lamps, bulbs, keep, footing, glassMat, screenMat, flatMat, stripMat, V, Q, M, UP, colours: { CONCRETE, DARK, CREAM, RED }, land: (x, z) => insidePolygon(x / T + CX, z / T + CZ, poly), roadBelow: (x, z, y) => range(0, LEVELS - 1).some(l => l * RISE < y && roadAt(l, cellX(x), cellZ(z))) || inSpiral(cellX(x), cellZ(z)) };
+  const piers = [], railCtx = { piers, scene, inst, block, shaft, solid, lamps, bulbs, keep, footing, glassMat, screenMat, flatMat, stripMat, V, Q, M, UP, colours: { CONCRETE, DARK, CREAM, RED }, land: (x, z) => onLand(x / T + CX, z / T + CZ), roadBelow: (x, z, y) => { const h = flowAt(x, z, 1.5); return h !== null && h < y; } , tileBelow: (x, z, y) => range(0, LEVELS - 1).some(l => l * RISE < y && roadAt(l, cellX(x), cellZ(z))) || inSpiral(cellX(x), cellZ(z)) }, overFlow = railCtx.roadBelow; railCtx.roadBelow = (x, z, y) => overFlow(x, z, y) || railCtx.tileBelow(x, z, y);
   for (const [i, line] of lines.entries()) layRails(railCtx, line, LINES[i].name);
+  for (const k of net.decks[1]) { const [x, z] = unkey(k); if (roadAt(1, x, z) || (x + z * 2) % 4 || onTrack(x, z, RISE)) continue; column(x, z, RISE - 1); }
+  const spare = (x, z, y) => !onTrack(x, z, y) && !railCtx.tileBelow(wx(x), wz(z), y - 1) && !flows.some(f => { const h = flowAt(wx(x), wz(z), 2); return h !== null && h < y - 3; });
+  layFlows({ scene, inst, block, barrier, shaft, note, spare, footing, lamps, bulbs, solid, rnd, V, Q, M, UP, flatMat, stripMat, colours: { CONCRETE, DARK, CREAM, RED } }, flows);
+  lighthouse(railCtx, wx(62), RISE, wz(65), 1); lighthouse(railCtx, wx(50.1), 0, wz(-44.1), 1.25);
   // Spiral ramps wind round a lit tower
   for (const s of net.spirals) {
     const X = wx(s.x), Z = wz(s.z), R = .95 * T, H = s.l1 * RISE + 15, y0 = s.l0 * RISE;
@@ -477,7 +504,7 @@ export function buildCity(scene) {
     for (let i = 0, n = Math.round(L / 3); i <= n; i++) { const o = -L / 2 + L * i / n, [q, r] = along ? [3, .22] : [.22, 3]; block(x + (along ? 0 : o), y + .4, z + (along ? o : 0), q, 2.6, r, CREAM, flatMat, SMALL); }
   };
   // Towers are joined high above the streets, and to any skyway that passes close by
-  const clearance = (x0, z0, x1, z1) => { let y = 0; for (let x = cellX(x0 - 2); x <= cellX(x1 + 2); x++) for (let z = cellZ(z0 - 2); z <= cellZ(z1 + 2); z++) { y = Math.max(y, topAt(x, z) * RISE + 11.5); for (let l = 0; l < LEVELS; l++) if (roadAt(l, x, z)) y = Math.max(y, l * RISE + 11.5 + (roadAt(l, x, z).ramp ? RISE : 0)); if (inSpiral(x, z)) y = 1e3; const e = rails.get(key(x, z)); if (e) y = Math.max(y, e[1] + TRAIN + 2); } return y; };
+  const clearance = (x0, z0, x1, z1) => { let y = 0; for (let x = cellX(x0 - 2); x <= cellX(x1 + 2); x++) for (let z = cellZ(z0 - 2); z <= cellZ(z1 + 2); z++) { y = Math.max(y, topAt(x, z) * RISE + 11.5); for (let l = 0; l < LEVELS; l++) if (roadAt(l, x, z)) y = Math.max(y, l * RISE + 11.5 + (roadAt(l, x, z).ramp ? RISE : 0)); for (const o of overs.get(key(x, z)) || []) y = Math.max(y, Math.max(...o.flow.Y.slice(o.a, o.b + 1)) + 9); if (inSpiral(x, z)) y = 1e3; const e = rails.get(key(x, z)); if (e) y = Math.max(y, e[1] + TRAIN + 2); } return y; };
   const crossed = (x0, z0, x1, z1, y0, y1, a, b) => built.some(o => o !== a && o !== b && o.x1 > x0 && o.x0 < x1 && o.z1 > z0 && o.z0 < z1 && o.y1 > y0 && o.y0 < y1);
   // Distance from a point to the real wall of a building, not just its outline; all four corners of a bridge have to end inside it
   const ray = new THREE.Raycaster(), probe = new THREE.Mesh(undefined, new THREE.MeshBasicMaterial({ side: THREE.DoubleSide })); probe.matrixAutoUpdate = false;
@@ -499,7 +526,7 @@ export function buildCity(scene) {
     const low = Math.max(clearance(x - hx, z - hz, x + hx, z + hz), a.y0, b.y0), high = Math.min(a.y1, b.y1) - 4.5; if (high < low) continue;
     for (const y0 of high - low > 26 ? [high, low + (high - low) * .42] : [high]) for (let y = y0, q = 0; q < 6 && y >= low; q++, y -= 2.2) if (!crossed(x - hx, z - hz, x + hx, z + hz, y - 1, y + 4, a, b) && !taken.some(o => Math.abs(o[0] - x) < 20 && Math.abs(o[2] - z) < 20 && Math.abs(o[1] - y) < 11) && join(x, y, z, along, a, b)) { taken.push([x, y, z]); a.links++; b.links++; break; }
   }
-  let landings = 0; const railNear = (x0, z0, x1, z1) => range(cellX(x0), cellX(x1)).some(x => range(cellZ(z0), cellZ(z1)).some(z => rails.has(key(x, z))));
+  let landings = 0; const railNear = (x0, z0, x1, z1) => range(cellX(x0), cellX(x1)).some(x => range(cellZ(z0), cellZ(z1)).some(z => rails.has(key(x, z)) || overs.has(key(x, z))));
   for (const p of net.pieces) {   // glazed walkways from a skyway straight into the tower beside it
     if (p.layer < 2 || p.name !== 'road-straight' || topAt(p.x, p.z) >= p.layer || (p.x * 3 + p.z) % 2) continue;
     for (const sd of [-1, 1]) {
@@ -534,7 +561,7 @@ export function buildCity(scene) {
 
   // --------------------------------------------------------- parked vehicles
   scatter(900, (x, z, k, d, l) => { const id = pick(VEHICLES); if (spot(l, id, CAR, x, z, k, false, 0.8)) park(id, x, z, k, l * RISE + CURB); });
-  const plain = p => p && !p.layer && p.name === 'road-straight', decked = (l, x, z) => topAt(x, z) > l || !!roadAt(l + 1, x, z) || inSpiral(x, z), overhead = (l, x, z) => decked(l, x, z) || railOver(l, x, z);
+  const plain = p => p && !p.layer && p.name === 'road-straight', decked = (l, x, z) => topAt(x, z) > l || !!roadAt(l + 1, x, z) || inSpiral(x, z) || (overs.get(key(x, z)) || []).some(o => o.low + 1 > l * RISE - 2 && o.low < l * RISE + 12), overhead = (l, x, z) => decked(l, x, z) || railOver(l, x, z);
   for (const p of net.pieces) {
     if (!plain(p) || isAvenue(p.x, p.z) || rnd() > 0.16 || overhead(0, p.x, p.z)) continue;
     if (![0, 2].every(d => plain(roadAt(0, p.x + DX[(d + p.k) % 4], p.z + DZ[(d + p.k) % 4])))) continue;
@@ -596,7 +623,7 @@ export function buildCity(scene) {
   const line = (x0, z0, x1, z1) => {   // power lines along the coast
     const n = Math.max(Math.abs(x1 - x0), Math.abs(z1 - z0)), hz = z0 === z1, k = hz ? 0 : 1;
     for (let i = 0; i <= n; i++) {
-      const gx = x0 + (hz ? i : 0), gz = z0 + (hz ? 0 : i), x = wx(gx), z = wz(gz), hit = q => [-1, 0, 1].some(a => rails.has(key(gx + (hz ? q : a), gz + (hz ? a : q)))); if (hit(0)) continue; pole('roads/electricity-pole-single', x, CURB, z, k, T * 1.25, 0.5); keep(0, x - 1.5, z - 1.5, x + 1.5, z + 1.5);
+      const gx = x0 + (hz ? i : 0), gz = z0 + (hz ? 0 : i), x = wx(gx), z = wz(gz), hit = q => [-1, 0, 1].some(a => { const c = key(gx + (hz ? q : a), gz + (hz ? a : q)); return rails.has(c) || overs.has(c); }) || !!roadAt(0, gx + (hz ? q : 0), gz + (hz ? 0 : q)); if (hit(0)) continue; pole('roads/electricity-pole-single', x, CURB, z, k, T * 1.25, 0.5); keep(0, x - 1.5, z - 1.5, x + 1.5, z + 1.5);
       if (i < n && !hit(1)) { M.compose(V(x + (hz ? t : 0), CURB, z + (hz ? 0 : t)), Q.setFromAxisAngle(UP, k * Math.PI / 2), V(T, T * 1.25, T * 1.25)); inst.add('roads/electricity-wires-wide', M, '', MID); }
     }
   };
@@ -656,10 +683,10 @@ export function buildCity(scene) {
   }
   for (const [l, x, z, d] of LAUNCHES) for (let i = 0; i < 18; i++) prop('cars/box', wx(x + DX[d] * 4.6) + (i % 3) * 1.4, wz(z) - 3.6 + Math.floor(i / 3) * 1.4, between(-.2, .2), 1.5);   // something soft to land in
 
-  const water = (x, z) => !insidePolygon(x / T + CX, z / T + CZ, poly);
-  const boats = buildHarbours({ scene, inst, block, place, M, V, Q, UP, solid, lamps, bulbs, rnd, pick, between, bounds: bb, flatMat, glassMat, stripMat, colours: { CONCRETE, DARK, CREAM, RED }, WATER, water, rails, roadAt, piers, tree, B });
+  const water = (x, z) => !onLand(x / T + CX, z / T + CZ);
+  const boats = buildHarbours({ scene, inst, block, place, M, V, Q, UP, solid, lamps, bulbs, rnd, pick, between, bounds: bb, flatMat, glassMat, stripMat, colours: { CONCRETE, DARK, CREAM, RED }, WATER, water, rails, roadAt, piers, tree, B, flowAt });
   inst.build(scene); bakeLamps(lamps); bakeSky(net);
-  return { parkedCars, zoneAt, roadAt, built, spots: inst.spots, columns, piers, lines, boats, net, lanes, ground, ceiling, solid, decksClear, smoke, mills, props, bulbs, lamps, signals, cull: p => inst.cull(p), buildProps: () => createProps(scene, props, ground), stats: { buildings: built.length, trees: nTrees, colliders: solid.count, lamps: lamps.length, signals: signals.length, bridges, landings, stairs, towers: towers.length, homes, stops: stopsN, hoods: Object.fromEntries('DSHW'.split('').map(k => [k, seeds.filter(q => q.kind === k).length])) } };
+  return { flowAt, parkedCars, zoneAt, roadAt, built, spots: inst.spots, columns, piers, lines, boats, net, lanes, ground, ceiling, solid, decksClear, smoke, mills, props, bulbs, lamps, signals, cull: p => inst.cull(p), buildProps: () => createProps(scene, props, ground), stats: { buildings: built.length, trees: nTrees, colliders: solid.count, lamps: lamps.length, signals: signals.length, bridges, landings, stairs, towers: towers.length, homes, stops: stopsN, hoods: Object.fromEntries('DSHW'.split('').map(k => [k, seeds.filter(q => q.kind === k).length])) } };
 }
 
 // Separate the rotor from the tower by finding connected pieces of the mesh.
@@ -700,7 +727,7 @@ function treeKinds() {
   ];
 }
 
-function buildGround(scene, poly, tops) {
+function buildGround(scene, polys, tops) {
   const shape = pts => { const s = new THREE.Shape(); pts.forEach(([x, z], i) => i ? s.lineTo(wx(x), -wz(z)) : s.moveTo(wx(x), -wz(z))); return s; };
   const mat = lit(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95 }), { extra: s => inject(s, GLSL_NOISE, `   // soft mowing bands on grass, slab joints on paving
       { float green=smoothstep(.02,.12,diffuseColor.g-diffuseColor.b),n=vv(vW.xz*.045)*.65+vv(vW.xz*.21)*.35;
@@ -708,13 +735,16 @@ function buildGround(scene, poly, tops) {
         vec2 l=1.-smoothstep(vec2(.012),vec2(.012)+fw*1.4,g);float j=max(l.x,l.y)*(1.-smoothstep(.12,.5,max(fw.x,fw.y)));
         vec3 pave=diffuseColor.rgb*(.93+.09*hh(floor(q))+.08*(n-.5))*(1.-.2*j), turf=diffuseColor.rgb*(.8+.42*n);
         diffuseColor.rgb=mix(pave,turf,green); }`) });
-  // Everything not covered by a plate or a road: promenade along the quay, corners beside curves
-  const base = new THREE.ShapeGeometry(shape(poly)).rotateX(-Math.PI / 2).translate(0, -0.05, 0), n = base.attributes.position.count, a = new Float32Array(n * 3), P = new THREE.Color(0xa7abc4);
-  for (let i = 0; i < n; i++) a.set([P.r, P.g, P.b], i * 3); base.setAttribute('color', new THREE.BufferAttribute(a, 3));
-  const floor = new THREE.Mesh(base, mat); floor.receiveShadow = true; scene.add(floor); tops.mesh(scene, mat);
-  // Quay face down into the sea
-  const wall = new THREE.Mesh(new THREE.ExtrudeGeometry(shape(poly), { depth: 6, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, -6.3, 0), lit(new THREE.MeshStandardMaterial({ color: 0x9aa0bd, roughness: .9 })));
-  wall.receiveShadow = true; scene.add(wall);
+  const quay = lit(new THREE.MeshStandardMaterial({ color: 0x9aa0bd, roughness: .9 })); tops.mesh(scene, mat);
+  for (const poly of polys) {
+    // Everything not covered by a plate or a road: promenade along the quay, corners beside curves
+    const base = new THREE.ShapeGeometry(shape(poly)).rotateX(-Math.PI / 2).translate(0, -0.05, 0), n = base.attributes.position.count, a = new Float32Array(n * 3), P = new THREE.Color(0xa7abc4);
+    for (let i = 0; i < n; i++) a.set([P.r, P.g, P.b], i * 3); base.setAttribute('color', new THREE.BufferAttribute(a, 3));
+    const floor = new THREE.Mesh(base, mat); floor.receiveShadow = true; scene.add(floor);
+    // Quay face down into the sea
+    const wall = new THREE.Mesh(new THREE.ExtrudeGeometry(shape(poly), { depth: 6, bevelEnabled: false }).rotateX(-Math.PI / 2).translate(0, -6.3, 0), quay);
+    wall.receiveShadow = true; scene.add(wall);
+  }
 }
 
 /** Light objects the car can send flying. */

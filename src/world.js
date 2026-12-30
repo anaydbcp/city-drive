@@ -4,7 +4,7 @@ import { Pass, FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { U, lit } from './lighting.js';
-import { coastline, wx, wz } from './network.js';
+import { coastlines, wx, wz } from './network.js';
 
 const NOISE = /* glsl */`
 float h21(vec2 p){p=fract(p*vec2(123.34,456.21));p+=dot(p,p+45.32);return fract(p.x*p.y);}
@@ -101,9 +101,9 @@ export class Sky {
 
 /** Distance to the coast (0 at the wall, 1 from REACH metres out) as a texture, so the shallows can fade smoothly. */
 function shoreMap() {
-  const REACH = 26, p = coastline().map(([x, z]) => [wx(x), wz(z)]), xs = p.map(q => q[0]), zs = p.map(q => q[1]);
-  const x0 = Math.min(...xs) - REACH - 6, z0 = Math.min(...zs) - REACH - 6, size = Math.max(Math.max(...xs) - x0, Math.max(...zs) - z0) + REACH + 6, N = 1024, px = size / N, d = new Float32Array(N * N).fill(1);
-  p.forEach(([ax, az], i) => {
+  const REACH = 26, coasts = coastlines().map(c => c.map(([x, z]) => [wx(x), wz(z)])), all = coasts.flat(), xs = all.map(q => q[0]), zs = all.map(q => q[1]);
+  const x0 = Math.min(...xs) - REACH - 6, z0 = Math.min(...zs) - REACH - 6, size = Math.max(Math.max(...xs) - x0, Math.max(...zs) - z0) + REACH + 6, N = 1536, px = size / N, d = new Float32Array(N * N).fill(1);
+  for (const p of coasts) p.forEach(([ax, az], i) => {
     const [bx, bz] = p[(i + 1) % p.length], ex = bx - ax, ez = bz - az, l2 = ex * ex + ez * ez; if (l2 < 1e-9) return; const lim = (v, o) => Math.max(0, Math.min(N - 1, Math.floor((v - o) / px)));
     for (let j = lim(Math.min(az, bz) - REACH, z0); j <= lim(Math.max(az, bz) + REACH, z0); j++) for (let k = lim(Math.min(ax, bx) - REACH, x0); k <= lim(Math.max(ax, bx) + REACH, x0); k++) {
       const x = x0 + (k + .5) * px, z = z0 + (j + .5) * px, t = Math.max(0, Math.min(1, ((x - ax) * ex + (z - az) * ez) / l2)); d[j * N + k] = Math.min(d[j * N + k], Math.hypot(x - ax - ex * t, z - az - ez * t) / REACH);

@@ -1,9 +1,9 @@
 import * as THREE from 'three';
-import { T, RISE, LEVELS, CX, CZ, unkey } from './network.js';
+import { T, RISE, LEVELS, CX, CZ, key, unkey, cellX, cellZ } from './network.js';
 
 // Hundreds of street lamps are baked into one top-down texture, one layer per city level.
 // Every surface looks itself up in it, so each lamp really lights roads, walls and cars at a fixed cost.
-const SIZE = 1408, OX = -672, OZ = -640, N = 1024, M = 256;
+const SIZE = 2112, OX = -1008, OZ = -1104, N = 1536, M = 384;   // cells -36..95 by -48..83
 const layers = (data, n) => { const t = new THREE.DataArrayTexture(data, n, n, LEVELS); t.format = THREE.RedFormat; t.minFilter = t.magFilter = THREE.LinearFilter; t.needsUpdate = true; return t; };
 const flat = v => layers(new Uint8Array(LEVELS).fill(v), 1);
 
@@ -69,6 +69,8 @@ export function bakeSky(net) {
   const cover = Array.from({ length: LEVELS }, () => new Map()), put = (l, k, v) => cover[l].set(k, Math.max(v, cover[l].get(k) || 0));
   for (const [k, t] of net.top) for (let l = 0; l < t; l++) put(l, k, .96);
   for (const p of net.pieces) for (const c of p.cells) { const h = p.spiral ? p.y0 : p.layer; for (let l = 0; l < LEVELS && l < h - .2; l++) put(l, c, h - l > 1.2 ? .5 : .68); }
+  net.decks.forEach((d, h) => { for (const c of d) for (let l = 0; l < h; l++) put(l, c, .62); });
+  for (const f of net.flows) for (let i = 0; i <= f.N; i += 3) for (let l = 0; l < LEVELS && l * RISE < f.Y[i] - 4; l++) put(l, key(cellX(f.X[i]), cellZ(f.Z[i])), f.Y[i] - l * RISE > 10 ? .36 : .5);
   const b = new Uint8Array(M * M * LEVELS).fill(255), px = SIZE / M;
   for (let l = 0; l < LEVELS; l++) {
     let g = new Float32Array(M * M); for (const [k, v] of cover[l]) { const [cx, cz] = unkey(k), x0 = (cx - CX - .5) * T - OX, z0 = (cz - CZ - .5) * T - OZ; for (let j = Math.floor(z0 / px); j <= (z0 + T) / px; j++) for (let i = Math.floor(x0 / px); i <= (x0 + T) / px; i++) if (i >= 0 && j >= 0 && i < M && j < M && (i + .5) * px >= x0 && (i + .5) * px < x0 + T && (j + .5) * px >= z0 && (j + .5) * px < z0 + T) g[j * M + i] = v; }

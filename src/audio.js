@@ -76,6 +76,12 @@ export class Sound {
   countdown(go) { if (!this.ready('countdown', .2)) return; const f = go ? 1047 : 523; this.tone(this.bus, 'square', f, f, .07, go ? .55 : .2); this.tone(this.bus, 'triangle', f, f, .22, go ? .7 : .25); }
   win() { if (!this.ready('race', 1)) return; for (const [f, at] of [[523, 0], [659, .12], [784, .24], [1047, .38], [1319, .38]]) { this.tone(this.bus, 'triangle', f, f, .16, .5, at); this.tone(this.bus, 'square', f, f, .03, .3, at); } }
   lost() { if (!this.ready('race', 1)) return; for (const [f, at] of [[392, 0], [349, .2], [294, .42]]) { this.tone(this.bus, 'triangle', f, f * .97, .2, .45, at); this.tone(this.bus, 'sine', f / 2, f * .48, .14, .5, at); } }
+  /** One more of whatever the player is up to: a short note, higher each time. */
+  feat(n) { if (!this.ready('feat', .08)) return; const f = 392 * 2 ** ([0, 2, 4, 7, 9][n % 5] / 12 + Math.min(2, Math.floor(n / 5))); this.tone(this.bus, 'triangle', f, f, .15, .16); this.tone(this.bus, 'triangle', f * 1.5, f * 1.5, .1, .22, .06); }
+  /** Into the sea. */
+  splash() { if (!this.ready('splash', .5)) return; this.burst(this.bus, 'lowpass', 1500, .6, .7, .9, .25); this.burst(this.bus, 'highpass', 2200, .5, .22, 1.3, .6); }
+  /** The hollow whoomp of a hit hard enough to slow time. */
+  boom() { if (!this.ready('boom', .6)) return; this.tone(this.bus, 'sine', 74, 26, .9, .7); this.burst(this.bus, 'lowpass', 260, .7, .6, .6, .3); }
   thud(k) { if (!this.ready('thud', .15)) return; this.tone(this.bus, 'sine', 95, 30, .75 * k, .26); this.burst(this.bus, 'lowpass', 420, .8, .5 * k, .18, .4); }
 // Money: coins that rattle upwards while it comes in and downwards while it goes out, a till for a payment, a hollow drop for a big loss, and a reel running back to zero after an arrest
   tick(k, up) { if (!this.ready('tick', .055)) return; const f = (up ? 880 : 990) * 2 ** (k * (up ? 1.1 : -1.2)) * (.98 + Math.random() * .04); this.tone(this.bus, 'triangle', f, f * .96, .085, .06); this.tone(this.bus, 'sine', f * 2.76, f * 2.7, .03, .09); this.burst(this.bus, 'highpass', 5200, .7, .03, .025); }

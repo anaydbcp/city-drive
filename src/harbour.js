@@ -11,10 +11,10 @@ export const HARBOUR_MODELS = [...SPEED, ...HOUSE, ...SAIL, ...WORK, ...CARGO, .
 const PLACES = [['S', 4, 'sail'], ['S', 29.5, 'house'], ['S', 44, 'speed'], ['S', 62.5, 'fish'], ['N', 2.5, 'liner'], ['N', 11.5, 'cargo'], ['N', 23, 'house'], ['N', 35, 'speed'], ['N', 48, 'fish'], ['E', -5, 'speed'], ['E', 13, 'house'], ['E', 23, 'cargo'], ['E', 33, 'sail'], ['W', -3, 'fish'], ['W', 14, 'speed'], ['W', 23, 'house'], ['W', 32, 'cargo']];
 
 export function buildHarbours(ctx) {
-  const { scene, inst, block, place, M, V, Q, UP, solid, lamps, bulbs, rnd, pick, between, bounds, flatMat, glassMat, stripMat, colours: { CONCRETE, DARK, CREAM, RED }, WATER, water, rails, roadAt, piers } = ctx;
+  const { scene, inst, block, place, M, V, Q, UP, solid, lamps, bulbs, rnd, pick, between, bounds, flatMat, glassMat, stripMat, colours: { CONCRETE, DARK, CREAM, RED }, WATER, water, rails, roadAt, piers, flowAt } = ctx;
   const BOARD = new THREE.Color(0xc58a63), BOARD2 = new THREE.Color(0xa8704f), YELLOW = new THREE.Color(0xf2b84b), taken = [], MID = { range: 520 };
   const pierNear = (x, z, r) => piers.some(q => Math.hypot(q[0] - x, q[1] - z) < r + 1.6);
-  const isFree = (x, z, r, h) => !pierNear(x, z, r) && water(x, z) && water(x + r, z) && water(x - r, z) && water(x, z + r) && water(x, z - r) && !taken.some(q => Math.hypot(q[0] - x, q[1] - z) < q[2] + r) && ![[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].some(([a, b]) => { const cx = cellX(x + a), cz = cellZ(z + b), e = rails.get(key(cx, cz)); return roadAt(1, cx, cz) || (e && e[0] - UNDER < WATER + h + 1); });
+  const isFree = (x, z, r, h) => !pierNear(x, z, r) && water(x, z) && water(x + r, z) && water(x - r, z) && water(x, z + r) && water(x, z - r) && !taken.some(q => Math.hypot(q[0] - x, q[1] - z) < q[2] + r) && ![[0, 0], [r, 0], [-r, 0], [0, r], [0, -r]].some(([a, b]) => { const cx = cellX(x + a), cz = cellZ(z + b), e = rails.get(key(cx, cz)); return roadAt(1, cx, cz) || flowAt(x + a, z + b, 3) !== null || (e && e[0] - UNDER < WATER + h + 1); });
   const float = (id, x, z, yaw, s, draught = .16) => { M.compose(V(x, WATER - draught * s, z), Q.setFromAxisAngle(UP, yaw), V(s, s, s)); inst.add(id, M, '', MID); };
   let moored = 0; const hulls = [];
   /** Claims a rectangle of water unless a column or another hull is in it. */
@@ -57,19 +57,19 @@ export function buildHarbours(ctx) {
   }
   // A distant skyline on islands across the water
   const isle = new THREE.CylinderGeometry(1, 1.12, 1, 40), SAND = new THREE.Color(0xd9c7a0), GRASS = new THREE.Color(0x86b962);
-  for (const [cx, cz, r, n] of [[104, -26, 92, 17], [100, 62, 78, 13], [-50, -18, 80, 13], [-46, 54, 94, 18], [28, 82, 70, 11], [40, -58, 84, 14]]) {
+  for (const [cx, cz, r, n] of [[112, -24, 92, 17], [110, 50, 84, 14], [-56, -22, 80, 13], [-54, 52, 94, 18], [24, 104, 80, 12], [30, -70, 92, 15]]) {
     const X = wx(cx), Z = wz(cz); M.compose(V(X, WATER - .4, Z), Q.identity(), V(r, 4.4, r * .72)); inst.addGeometry('isle', isle, flatMat, M, SAND); M.compose(V(X, WATER + 1.1, Z), Q.identity(), V(r * .93, 3, r * .66)); inst.addGeometry('isle', isle, flatMat, M, GRASS);
     const spots = []; for (let q = 0; q < 400 && spots.length < n; q++) { const a = rnd() * 6.283, d = Math.sqrt(rnd()) * .62, x = X + Math.cos(a) * d * r, z = Z + Math.sin(a) * d * r * .72; if (spots.some(p => Math.hypot(p[0] - x, p[1] - z) < 17)) continue; spots.push([x, z]); const s = between(19, 25) * (1 - d * .55), h = s * (1.05 - d) * between(1, 1.45); M.compose(V(x, WATER + 2.5, z), Q.setFromAxisAngle(UP, Math.floor(rnd() * 4) * Math.PI / 2), V(s, h, s)); inst.add(pick(FAR), M, rnd() < .2 ? 'variation-a' : ''); for (let w = 0; w < 3; w++) bulbs.push({ x: x + between(-4, 4), y: WATER + 5 + rnd() * h * 1.5, z: z + between(-4, 4), s: 3 }); }
     for (let i = 0; i < r * .9; i++) { const a = rnd() * 6.283, d = .74 + rnd() * .14; ctx.tree(X + Math.cos(a) * d * r, Z + Math.sin(a) * d * r * .72, between(1.4, 2.4), WATER + 2.5); }
   }
   // Courses for everything under way, in tile space
   const oval = (cx, cz, rx, rz, n = 14, turn = 1) => Array.from({ length: n }, (_, i) => { const a = i / n * 6.2832 * turn; return [wx(cx + Math.cos(a) * rx), wz(cz + Math.sin(a) * rz)]; });
-  const ring = [[28, 57], [60, 57], [79, 54], [84.5, 42], [84.5, 14], [84, -12], [77, -26], [56, -32], [24, -32.5], [-4, -31], [-23, -24], [-27.5, -6], [-28, 16], [-27.5, 42], [-20, 54], [2, 57]].map(([x, z]) => [wx(x), wz(z)]), fleet = [];
+  const ring = [[30, 90], [62, 90], [88, 78], [98, 56], [99, 30], [99, 2], [96, -26], [82, -46], [58, -55], [24, -55], [-6, -50], [-28, -34], [-39, -10], [-40, 16], [-39, 44], [-26, 72], [0, 88]].map(([x, z]) => [wx(x), wz(z)]), fleet = [];
   const go = (id, course, size, speed, start, draught = .16) => fleet.push({ id: W(id), course, size, speed, start, draught: draught * size });
   go('ship-cargo-a', ring, 4.4, 6.5, .02, .3); go('ship-cargo-b', ring, 4.4, 6.5, .36, .3); go('ship-cargo-c', ring, 4.4, 6.5, .7, .3); go('ship-ocean-liner-small', ring, 4.2, 6.5, .53, .5); go('boat-tug-a', ring, 2.6, 6.5, .06);
-  const south = oval(26, 51.6, 27, 2.3), north = oval(33, -26.6, 27, 2.1, 14, -1), west = oval(-22.4, 14, 1.9, 22), east = oval(81, 14, 1.6, 26, 14, -1);
+  const south = oval(9, 52, 11, 4.5), north = oval(38, -25.4, 13, 3, 14, -1), west = oval(-32.5, 14, 2, 14), east = oval(91, 16, 2.4, 24, 14, -1);   // each on its own stretch of water between the bridges
   [['boat-sail-a', 0], ['boat-sail-b', .3], ['boat-sail-a', .62]].forEach(([b, s]) => go(b, south, 2.5, 3.6, s)); [['boat-sail-b', .1], ['boat-fishing-small', .45], ['boat-sail-a', .75]].forEach(([b, s]) => go(b, north, 2.5, 3.4, s)); [['boat-sail-a', .2], ['boat-tow-a', .7]].forEach(([b, s]) => go(b, west, 2.5, 3.6, s)); [['boat-sail-b', .4], ['boat-house-c', .9]].forEach(([b, s]) => go(b, east, 2.5, 3.2, s));
-  go('boat-speed-c', oval(26, 54, 22, 1.6, 14, -1), 2.2, 14, .1); go('boat-speed-g', oval(33, -29.6, 22, 1.4), 2.2, 13, .5); go('boat-speed-j', oval(-25, 14, .9, 17, 14, -1), 2.2, 12, .3);
+  go('boat-speed-c', oval(42, 53, 7, 4.5, 14, -1), 2.2, 14, .1); go('boat-speed-g', oval(38, -25.4, 9, 1.4), 2.2, 13, .5); go('boat-speed-j', oval(71, 50, 5, 4.4, 14, -1), 2.2, 12, .3);
   return { fleet, moored, level: WATER };
 }
 const cube = new THREE.BoxGeometry(1, 1, 1);

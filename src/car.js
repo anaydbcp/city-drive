@@ -13,6 +13,7 @@ const GRIP = 20, REAR = 1.1, PEAK = .14;      // cornering a tyre can give; the 
 const LIFT = .14;                             // how much weight moves between the axles when braking or accelerating
 const PULL = 13, POWER = 290, DRAG = .0012, ROLL = 1, ENGINE = 1.4;
 const BRAKES = 25, FRONT = .62, STOP = 1.3;             // full braking, and the front axle's part of it
+const HOP = 21;                               // gravity while the car is off a crest: a little light, so it is felt
 const LOCK = .46, HOLD = .3, GEARS = [0, 9, 17, 26, 36, 99];
 const ramp = (v, lo, hi) => { const t = clamp((v - lo) / (hi - lo), 0, 1); return t * t * (3 - 2 * t); };
 /** Share of a tyre's grip at a slip angle: climbs to 1 at PEAK, then eases off to about .85 when it slides. */
@@ -34,7 +35,7 @@ export class CarPhysics {
     [this.x, this.z, this.yaw] = this.spawn;
     this.y = this.ground(this.x, this.z, 2).y;
     this.vx = this.vz = this.vy = this.yawRate = this.steer = 0;
-    this.pitch = this.roll = this.slip = this.impact = 0; this.airborne = false; this.braking = false; this.landing = 0; this.drift = 0; this.kind = 'road';
+    this.pitch = this.roll = this.slip = this.impact = this.climb = 0; this.airborne = this.hop = false; this.braking = false; this.landing = 0; this.drift = 0; this.kind = 'road';
     this.pedal = this.gas = this.wait = this.shift = this.gear = this.push = this.wheel = this.slideF = this.slideR = 0;
   }
   get speed() { return this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw); }
@@ -62,7 +63,7 @@ export class CarPhysics {
     let pull = 0, brakeF = 0, brakeR = 0, w = this.yawRate;
     const beta = Math.atan2(l, Math.max(a, 1));
     if (this.pedal > 0 && this.braking) { const b = BRAKES * this.pedal * mu * Math.min(1, a / 1.2 + .25); brakeF = Math.min(b * FRONT, front * STOP * .95); brakeR = Math.min(b * (1 - FRONT), rear * STOP * .85); }   // a tyre holds better along the car than across it
-    else if (throttle >= 0) pull = this.gas * Math.min(PULL * (grass ? .7 : 1), POWER / Math.max(a, 1)) * (1 - ramp(f, TOP_SPEED - 1.5, TOP_SPEED + .8)) * (this.shift ? .45 : 1);
+    else if (throttle >= 0) pull = this.gas * Math.min(PULL * (grass ? .7 : 1), POWER / Math.max(a, 1)) * (1 - ramp(f - clamp(this.pitch, 0, .3) * 34, TOP_SPEED - 1.5, TOP_SPEED + .8)) * (this.shift ? .45 : 1);
     else if (f <= .3) pull = -11 * Math.max(0, 1 - a / 14);
     pull = clamp(pull, -rear * .95, rear * 1.25);
     // sideways: the wheels are held at an angle to where the nose is really going, so full lock asks for all the front tyres have and never more, and
@@ -72,8 +73,7 @@ export class CarPhysics {
     const aF = way > 0 ? going - turn : going, aR = Math.atan2(l - TAIL * w, Math.max(a, .5));
     const spare = (used, most, k) => Math.sqrt(Math.max(.12, 1 - k * Math.min(1, (used / most) ** 2)));   // what is left for turning while the tyre also brakes or pulls
     const sideF = -bite(aF) * front * spare(brakeF, front * STOP, .75), sideR = -bite(aR) * rear * spare(brakeR + Math.abs(pull), brakeR ? rear * STOP : rear, brakeR ? .95 : .62);
-    const drag = (ROLL + DRAG * v * v + (throttle > 0 ? 0 : ENGINE * Math.min(1, a / 6)) + (grass ? .0125 * v * v : 0)), hill = 9.8 * Math.sin(this.pitch);
-    
+    const drag = (ROLL + DRAG * v * v + (throttle > 0 ? 0 : ENGINE * Math.min(1, a / 6)) + (grass ? .0125 * v * v : 0)), hill = 9.8 * Math.sin(this.pitch) * (this.pitch > 0 && f > 0 && !this.braking ? 1 + 1.3 * ramp(v, 14, 34) : 1);   // a downhill is worth more the faster it is taken: it can carry the car past what the engine manages
     // at a walking pace, and in reverse, the wheels simply roll where they point
     const roll = Math.max(1 - ramp(v, 2.5, 7), way < 0 ? (1 - ramp(Math.abs(l), 2, 5)) * (1 - ramp(v, 15, 21)) : 0), dyn = 1 - roll;
     const along = pull - way * (brakeF + brakeR) - sideF * Math.sin(turn) * way * dyn, path = clamp((sideF + sideR) / Math.max(v, 4), -3, 3);
@@ -149,7 +149,7 @@ export class CarPhysics {
     const grass = !this.airborne && g0.kind === 'grass'; this.kind = g0.kind;
 
     if (this.old) [f, l] = this.classic(dt, f, l, throttle, steerInput, grass);
-    else { this.controls(dt, throttle, steerInput, f, Math.hypot(f, l)); if (this.airborne) { this.yawRate *= Math.exp(-.5 * dt); this.yaw += this.yawRate * dt; this.push *= Math.exp(-6 * dt); }
+    else { this.controls(dt, throttle, steerInput, f, Math.hypot(f, l)); if (this.airborne) { if (this.hop) { const a = clamp(this.steer * .5, -.5, .5) * dt, q = Math.cos(a), r = Math.sin(a), vx = this.vx; this.vx = vx * q + this.vz * r; this.vz = this.vz * q - vx * r; this.yaw += a; this.yawRate = a / dt; } else { this.yawRate *= Math.exp(-.5 * dt); this.yaw += this.yawRate * dt; } this.push *= Math.exp(-6 * dt); }
     else for (let i = 0; i < 4; i++) { [f, l] = this.tyres(dt / 4, f, l, throttle, grass); this.yaw += this.yawRate * dt / 4; }
     this.drift = ramp(Math.abs(Math.atan2(l, Math.max(4, Math.abs(f)))), .1, .4) * ramp(Math.hypot(f, l), 5, 10); }
     this.slip = l;
@@ -187,13 +187,18 @@ export class CarPhysics {
     const at = (df, dl) => this.ground(this.x + s2 * df + c2 * dl, this.z + c2 * df - s2 * dl, this.y + REACH).y;
     const F = 1.0, L = 0.75;
     const fl = at(F, L), fr = at(F, -L), bl = at(-F, L), br = at(-F, -L), h = (fl + fr + bl + br) / 4;
+    // Over a crest at speed the road falls away faster than the car can follow, and for a moment it flies
+    const v2 = Math.hypot(this.vx, this.vz), W = .16; this.rest = Math.max(0, (this.rest || 0) - dt);
+    const crest = !this.old && !this.airborne && !this.rest && v2 > 22 && this.y - h < 1 && this.y + clamp(this.climb, -14, 7) * W - HOP / 2 * W * W - this.ground(this.x + this.vx * W, this.z + this.vz * W, this.y + REACH).y > .1;
+    if (crest) { this.hop = true; this.vy = clamp(this.climb, -14, 7); this.airborne = true; }
     if (this.y - h > 1.0 || (this.airborne && this.y + this.vy * dt > h)) {
-      this.airborne = true; this.vy -= 34 * dt; this.y += this.vy * dt;
-      if (this.y <= h) { this.landing = Math.max(this.landing, -this.vy); this.y = h; this.airborne = false; this.vy = 0; }
+      if (!this.airborne) this.hop = false;
+      this.airborne = true; this.vy -= (this.hop && this.y - h < 3 ? HOP : 34) * dt; this.y += this.vy * dt; if (this.hop) this.pitch += (clamp(Math.atan2(-this.vy, Math.max(12, Math.hypot(this.vx, this.vz))), -.3, .4) - this.pitch) * (1 - Math.exp(-3 * dt));
+      if (this.y <= h) { this.landing = Math.max(this.landing, -this.vy); this.y = h; this.airborne = false; this.vy = 0; this.rest = .3; this.climb = 0; }
     } else {
-      if (this.airborne) this.landing = Math.max(this.landing, -this.vy);
-      this.airborne = false; this.vy = 0;
-      this.y += (h - this.y) * (1 - Math.exp(-40 * dt));
+      if (this.airborne) this.landing = Math.max(this.landing, this.hop ? Math.max(0, -this.vy - Math.max(0, Math.sin(this.pitch) * Math.hypot(this.vx, this.vz))) : -this.vy);
+      if (this.airborne) { this.climb = 0; this.rest = .3; } this.airborne = this.hop = false; this.vy = 0; const was = this.y;
+      this.y += (h - this.y) * (1 - Math.exp(-40 * dt)); this.climb += ((this.y - was) / dt - this.climb) * (1 - Math.exp(-22 * dt));
     }
     if (!this.airborne) {
       const k = 1 - Math.exp(-16 * dt);

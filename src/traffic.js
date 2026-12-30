@@ -14,7 +14,15 @@ export function buildLanes(net) {
   const links = [], byEntry = new Map();
   const speedOf = p => ({ 'road-roundabout': 8.5, 'road-bend': 7, 'road-curve': 13, spiral: 13, 'road-slant-curve': 16 }[p.name] ?? (p.layer ? 24 : isAvenue(p.x, p.z) ? 20 : 15));
   const smooth = t => t * t * (3 - 2 * t);
-  for (const p of net.pieces) {
+  for (const p of [...net.pieces, ...net.flowPieces]) {
+    if (p.flow) {   // an open road: one lane each way along its own curve
+      const f = p.flow; for (const way of [1, -1]) {
+        const [a, b] = way > 0 ? p.ports : [p.ports[1], p.ports[0]], pts = [], ys = [], s = [0]; for (let i = 0; i <= p.b - p.a; i++) { const q = way > 0 ? p.a + i : p.b - i, o = LANE * way; pts.push([f.X[q] - f.uz[q] * o, f.Z[q] + f.ux[q] * o]); ys.push(f.Y[q] + o * f.bank[q]); if (i) s.push(s[i - 1] + Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1])); }
+        const link = { id: links.length, piece: p, pts, ys, s, len: s.at(-1), y0: ys[0], y1: ys.at(-1), h: (a.d + 2) % 4, e: b.d, turn: 'S', dead: false, junction: false, next: [], cars: [], speed: p.speed, ease: t => t, out: portId(b.l, b.x + DX[b.d], b.z + DZ[b.d], (b.d + 2) % 4) };
+        links.push(link); const inId = portId(a.l, a.x, a.z, a.d); if (!byEntry.has(inId)) byEntry.set(inId, []); byEntry.get(inId).push(link);
+      }
+      continue;
+    }
     const X = wx(p.x), Z = wz(p.z), dead = p.ports.length < 2;
     for (const a of p.ports) for (const b of p.ports) {
       if (a === b) continue;
@@ -89,7 +97,7 @@ export function pointOn(link, s, out = {}) {
   const S = link.s, n = S.length; let i = 1; while (i < n - 1 && S[i] < s) i++;
   const a = link.pts[i - 1], b = link.pts[i], t = (s - S[i - 1]) / (S[i] - S[i - 1] || 1);
   out.x = a[0] + (b[0] - a[0]) * t; out.z = a[1] + (b[1] - a[1]) * t; out.dx = b[0] - a[0]; out.dz = b[1] - a[1];
-  out.y = link.y0 + (link.y1 - link.y0) * link.ease(Math.max(0, Math.min(1, s / link.len)));
+  out.y = link.ys ? link.ys[i - 1] + (link.ys[i] - link.ys[i - 1]) * Math.max(0, Math.min(1, t)) : link.y0 + (link.y1 - link.y0) * link.ease(Math.max(0, Math.min(1, s / link.len)));
   return out;
 }
 
@@ -108,6 +116,7 @@ const angle = a => a - Math.round(a / (2 * Math.PI)) * 2 * Math.PI;
 
 /** What a police car can do, to suit the way the player's car drives. */
 export const PURSUIT = { new: { pull: 10, power: 240, turn: 17, most: 2.6, stop: 19 }, old: { pull: 22, power: 1e9, turn: 27, most: 3, stop: 30 } };
+const FALL = 23;   // gravity for cars thrown into the air
 export class Traffic {
   /** models: [{ half: length / 2, wide: width / 2, mass }]; ground(x, z, yMax) -> {y}; solid: collision world */
   constructor(net, models, { count = 60, ground = null, solid = null, random = Math.random, near = 90, far = 330, parked = [] } = {}) {
@@ -188,8 +197,10 @@ export class Traffic {
     for (const o of this.about) { if (o === car || Math.abs(o.y - car.y) > 3) continue; const dx = o.x - car.x, dz = o.z - car.z; if (dx * dx + dz * dz > 40 * 40) continue; const f = dx * s + dz * c, left = (dx * c - dz * s) * side; if (left < .5 || left > (side > 0 ? 5 : KERB - car.sf + 2.2)) continue; const ov = o.vx * s + o.vz * c; if (f > -(car.half + o.half + 2 + Math.max(0, ov) * 1.5) && f < car.half + o.half + (side > 0 ? 1.5 : 3 + car.v * car.v / 7)) return false; }
     return true;
   }
+  /** Room to move over to the right: beside a kerb, round a wide corner, and on the open roads, which are wider than their lanes. */
+  wide(l) { return !!l.piece.flow || l.piece.name === 'road-curve' || this.kerb(l); }
   /** How far over this car may go: only where the kerb is clear for the next few metres. */
-  shoulder(car, look = 13) { let l = car.link, d = car.link.len - car.s, i = 0; if (!this.kerb(l) && car.s > car.half) return 0; while (d < look) { l = car.route[i++]; if (!l || !this.kerb(l)) return 0; d += l.len; } return KERB; }
+  shoulder(car, look = 13) { let l = car.link, d = car.link.len - car.s, i = 0; if (!this.kerb(l) && car.s > car.half) return 0; while (d < look) { l = car.route[i++]; if (!l || !this.wide(l)) return 0; d += l.len; } return KERB; }
 
   /** Look for a way through: which side of the lane has the longest clear run? Sets car.sideT and returns [gap, speed of what is there]. */
   weave(car, wide) {
@@ -220,7 +231,7 @@ export class Traffic {
   roomAt(car, off, P, pts, m) {
     const v = Math.max(5.5, Math.min(9, car.v)), slack = Math.max(0, 1 - Math.max(0, m.wait - 5) / 10), T = (P.gap + car.half * 2 + P.long * 2 + 2.5 + 4.5 * slack) / Math.max(2.5, v - P.v) * 1.1 + (car.v < 3 ? 1.6 : 0), run = Math.min(v * T, pts.at(-1)[4]), patient = m.wait > 5;
     for (const p of pts) {
-      if (p[4] > run) break; const l = p[6]; if (!patient && (l.j || l.piece.name === 'road-roundabout')) return false; if (off > .7 && !this.kerb(l) && !(p[4] < 3)) return false;
+      if (p[4] > run) break; const l = p[6]; if (!patient && (l.j || l.piece.name === 'road-roundabout')) return false; if (off > .7 && !this.wide(l) && !(p[4] < 3)) return false;
       if (p[4] > 3 && this.solid && this.solid.hit(p[0] - p[3] * off, p[1] + p[2] * off, 1.15, p[5], 1.6)) return false;
     }
     for (const list of [this.about, this.awake()]) for (const o of list) {
@@ -234,7 +245,7 @@ export class Traffic {
   meeting(car, dt, front, ahead) {
     const p = this.player, over = () => { if (car.meet) { car.meet = null; car.meetT = this.time + 1.5; if (Math.abs(car.sf) > .4) car.back2 = true; } return null; };
     if (!p || car.hunting || (p.x - car.x) ** 2 + (p.z - car.z) ** 2 > 130 * 130 || Math.abs(p.y - car.y) > 12) return over();
-    const speed = Math.hypot(p.vx, p.vz), pts = this.line(car, Math.min(125, 26 + car.v * 2.6 + speed * 2.8)), P = this.place(pts, p); if (!P) return over();
+    const speed = Math.hypot(p.vx, p.vz), pts = this.line(car, Math.min(125, 26 + car.v * 2.6 + speed * 2.8 + (car.link.piece.flow ? 45 : 0))), P = this.place(pts, p); if (!P) return over();
     P.need = P.wide + car.wide + .4; P.gap = P.f - P.long - car.half; let m = car.meet;
     if (P.f < -(P.long + car.half + .6)) return over();
     const inLane = Math.abs(P.lat) < P.need - .15;
@@ -274,7 +285,7 @@ export class Traffic {
       for (let k = .12; k < 1.75; k += .12) {
         v = Math.max(0, Math.min(24, v + acc * .12)); f += v * .12; const r = (v > .5 ? rate * Math.min(1, v / 3) : 0) * .12; lat += Math.max(-r, Math.min(r, off - lat)); const q = pts[Math.min(pts.length - 1, Math.round(f / 2.5))], e = f - q[4], x = q[0] + q[2] * e - q[3] * lat, z = q[1] + q[3] * e + q[2] * lat;
         const apart = (ox, oz, oy, half, wide) => { let m = 1e9; for (const a of [-1, 0, 1]) for (const b of [-1, 0, 1]) { const A = a * (car.half - car.wide), B = b * (half - wide), dx = x + q[2] * A - ox - Math.sin(oy) * B, dz = z + q[3] * A - oz - Math.cos(oy) * B; m = Math.min(m, dx * dx + dz * dz); } return Math.sqrt(m) - car.wide - wide; };
-        room = Math.min(room, apart(p.x + p.vx * k, p.z + p.vz * k, p.yaw, p.half, p.wide)); if (Math.abs(lat) > .7 && Math.abs(lat - car.sf) > .3 && (lat > 0 && !this.kerb(q[6]) || this.solid && this.solid.hit(x, z, 1.1, q[5], 1.6))) bad = Math.max(bad, 6);
+        room = Math.min(room, apart(p.x + p.vx * k, p.z + p.vz * k, p.yaw, p.half, p.wide)); if (Math.abs(lat) > .7 && Math.abs(lat - car.sf) > .3 && (lat > 0 && !this.wide(q[6]) || this.solid && this.solid.hit(x, z, 1.1, q[5], 1.6))) bad = Math.max(bad, 6);
         for (const o of near) if (Math.abs(o.x + o.vx * k - x) < 7 && Math.abs(o.z + o.vz * k - z) < 7 && apart(o.x + o.vx * k, o.z + o.vz * k, o.yaw, o.half, o.wide) < .15) bad = Math.max(bad, 5);
       }
       const score = Math.min(room, 1.6) * 4 - bad - Math.abs(off) * .12 - (acc ? .25 : 0) - Math.abs(off - D.off) * .1; if (score > best) { best = score; D.pick = [off, acc]; }
@@ -475,16 +486,27 @@ export class Traffic {
     if (this.ground) { const g = this.ground(car.x, car.z, car.y + 1.6); if (g.kind === 'water' || g.y < car.y - 1.6 || !Number.isFinite(car.x + car.z)) { car.x = x0; car.z = z0; car.vx *= -.3; car.vz *= -.3; } else car.y += (g.y - car.y) * Math.min(1, 16 * dt); const a = this.ground(car.x + S * 1.2, car.z + C * 1.2, car.y + 1.4).y, b = this.ground(car.x - S * 1.2, car.z - C * 1.2, car.y + 1.4).y; if (Math.abs(a - b) < 2.4) car.pitch += (Math.atan2(b - a, 2.4) - car.pitch) * Math.min(1, 12 * dt); }
     car.v = Math.hypot(car.vx, car.vz); car.idle = 0; for (const o of this.cars) if (o.state === 'drive' && !o.siren && !o.flee && Math.abs(o.y - car.y) < 3) { const dx = o.x - car.x, dz = o.z - car.z; if (dx * dx + dz * dz < 1600 && dx * S + dz * C > 0) { o.yieldT = 1.1; o.inFront = false; } }
   }
+  /** Throw a car that has been hit into the air: `spin` (-1, 0, 1) turns it right over on the way, back onto its wheels. */
+  launch(car, vy, spin = 0) {
+    if (car.air || car.state !== 'crash' && car.state !== 'parked') return false; vy *= Math.min(1, 1.5 / car.mass); if (vy < 1.5) return false; if (vy < 5.5 || car.half > 2.6) spin = 0;
+    car.air = { vy, t: 0, T: 2 * vy / FALL, spin, tilt: spin ? 0 : (car.w < 0 ? -1 : 1) * Math.min(.3, vy * .05) }; return true;
+  }
+  /** Off the ground after a hard hit. Nothing slows it down up there. */
+  fly(car, dt) {
+    const a = car.air; a.t += dt; a.vy -= FALL * dt; const k = Math.min(1, a.t / a.T); car.roll = a.spin * 2 * Math.PI * k * k * (3 - 2 * k) + a.tilt * Math.sin(Math.PI * k); car.y += a.vy * dt; car.still = 0;
+    const g = this.ground ? this.ground(car.x, car.z, car.y + 1.6) : { y: 0 }; if (a.vy > 0 || car.y > g.y) return; car.y = g.y; car.roll = 0; car.air = null; car.vy = 0; this.events.push({ type: 'land', car, x: car.x, y: car.y, z: car.z, power: -a.vy }); if (a.vy < -6) car.air = { vy: -a.vy * .3, t: 0, T: -.6 * a.vy / FALL, spin: 0, tilt: a.spin ? -a.spin * .16 : a.tilt * .4 };
+  }
   slide(car, dt) {
     const s = Math.sin(car.yaw), c = Math.cos(car.yaw); let f = car.vx * s + car.vz * c, l = car.vx * c - car.vz * s;
     const fall = (v, a) => Math.sign(v) * Math.max(0, Math.abs(v) - a * dt);
-    const loose = car.state === 'parked'; f = fall(f, loose ? 3.4 : 9); l = fall(l, loose ? 10 : 19); car.vx = s * f + c * l; car.vz = c * f - s * l; car.w = fall(car.w, loose ? 2.2 : 4.2) * Math.exp(-1.1 * dt); car.slip = Math.abs(l);
+    const loose = car.state === 'parked'; if (!car.air) { f = fall(f, loose ? 3.4 : 9); l = fall(l, loose ? 10 : 19); } car.vx = s * f + c * l; car.vz = c * f - s * l; if (!car.air) car.w = fall(car.w, loose ? 2.2 : 4.2) * Math.exp(-1.1 * dt); car.slip = Math.abs(l);
     const x0 = car.x, z0 = car.z; car.x += car.vx * dt; car.z += car.vz * dt; car.yaw += car.w * dt; car.v = Math.hypot(car.vx, car.vz); car.brake = true; car.blink = 0; car.age += dt;
     if (this.solid) for (let it = 0; it < 3; it++) for (const o of [car.half - car.wide, 0, car.wide - car.half]) {
       const ox = Math.sin(car.yaw) * o, oz = Math.cos(car.yaw) * o, h = this.solid.hit(car.x + ox, car.z + oz, car.wide, car.y, 1.8); if (!h) continue;
       car.x += h.nx * h.depth; car.z += h.nz * h.depth; const vn = car.vx * h.nx + car.vz * h.nz;
       if (vn < 0) { car.vx -= 1.3 * vn * h.nx; car.vz -= 1.3 * vn * h.nz; car.w += Math.max(-1.5, Math.min(1.5, (oz * h.nx - ox * h.nz) * -vn * .05)); if (vn < -3) this.events.push({ type: 'wall', car, x: car.x + ox - h.nx * car.wide, y: car.y + .8, z: car.z + oz - h.nz * car.wide, power: -vn }); }
     }
+    if (car.air) { this.fly(car, dt); if (this.ground && this.ground(car.x, car.z, car.y + 1.6).kind === 'water') { car.x = x0; car.z = z0; car.vx *= -.4; car.vz *= -.4; } return; }
     if (this.ground) {
       const g = this.ground(car.x, car.z, car.y + 1.6);
       if (car.y - g.y > .9) { car.vy -= 34 * dt; car.y = Math.max(g.y, car.y + car.vy * dt); } else { car.y += (g.y - car.y) * Math.min(1, 14 * dt); car.vy = 0; }
@@ -505,7 +527,7 @@ export class Traffic {
     if (!best) return false;
     const [link, s] = best; pointOn(link, s, p);
     if (this.cars.some(c => c !== car && Math.abs(c.y - p.y) < 4 && Math.hypot(c.x - p.x, c.z - p.z) < 9) || this.obstacles.some(o => o.car !== car && Math.abs(o.y - p.y) < 4 && Math.hypot(o.x - p.x, o.z - p.z) < 7)) return false;
-    car.from = [car.x, car.z, car.yaw]; car.blend = 0; car.state = 'rejoin'; car.link = link; car.s = s; car.v = 0; car.route = []; car.path = null; car.sf = car.sb = car.sideT = 0; car.stopped = false; link.cars.push(car); return true;
+    car.from = [car.x, car.z, car.yaw]; car.blend = 0; car.state = 'rejoin'; car.roll = 0; car.air = null; car.link = link; car.s = s; car.v = 0; car.route = []; car.path = null; car.sf = car.sb = car.sideT = 0; car.stopped = false; link.cars.push(car); return true;
   }
   /** The lane going the other way, right beside this one. */
   opposite(car) { const s = Math.sin(car.yaw), c = Math.cos(car.yaw), at = this.laneAt(car.x + s * 3, car.y, car.z + c * 3, 9, car.yaw + Math.PI); if (!at) return null; const p = pointOn(at.link, at.s, {}), n = Math.hypot(p.dx, p.dz) || 1; return (p.dx * s + p.dz * c) / n < -.8 ? at : null; }
@@ -539,7 +561,7 @@ export class Traffic {
     for (const c of this.cars) if ((c.siren || c.flee) && c.state === 'drive' && !c.parked) this.herald(c);
     for (const c of this.parked) if (c.moved) {
       if (!c.asleep && c.state === 'parked') this.slide(c, dt); if (!c.gone && c.state === 'parked') for (const o of [-1, 0, 1]) this.obstacles.push({ car: c, x: c.x + Math.sin(c.yaw) * o * (c.half - 1), z: c.z + Math.cos(c.yaw) * o * (c.half - 1), y: c.y, r: c.wide, vx: c.vx, vz: c.vz });
-      if (c.asleep && !c.by && player && Math.hypot(c.x - player.x, c.z - player.z) > 210 && Math.hypot(c.home[0] - player.x, c.home[2] - player.z) > 210) { [c.x, c.y, c.z, c.yaw] = c.home; c.pitch = 0; c.moved = c.asleep = c.gone = c.wreck = false; c.burn = 0; }   // straightened out while nobody was looking
+      if (c.asleep && !c.by && player && Math.hypot(c.x - player.x, c.z - player.z) > 210 && Math.hypot(c.home[0] - player.x, c.home[2] - player.z) > 210) { [c.x, c.y, c.z, c.yaw] = c.home; c.pitch = c.roll = 0; c.air = null; c.moved = c.asleep = c.gone = c.wreck = false; c.burn = 0; }   // straightened out while nobody was looking
     }
     if (player) for (const o of [-1, 0, 1]) this.obstacles.push({ player: true, x: player.x + Math.sin(player.yaw) * o, z: player.z + Math.cos(player.yaw) * o, y: player.y, r: 1.15, vx: player.vx, vz: player.vz });
     for (const c of this.cars) if (c.state !== 'tow' && (c.state !== 'drive' || c.passing || c.sf < -1)) for (const o of [-1, 0, 1]) this.obstacles.push({ car: c, x: c.x + Math.sin(c.yaw) * o * (c.half - 1), z: c.z + Math.cos(c.yaw) * o * (c.half - 1), y: c.y, r: c.wide, vx: c.vx, vz: c.vz });

@@ -51,7 +51,7 @@ export class TrafficView {
       const k = this.kinds[c.type], s = this.sets[c.type], d = Math.hypot(c.x - eye.x, c.z - eye.z); if (d > 420 || s.n >= s.max) continue;
       const spin = ((this.roll.get(c.id) || 0) + (c.state === 'drive' ? c.v : c.vx * Math.sin(c.yaw) + c.vz * Math.cos(c.yaw)) * dt / k.r) % 6.2832; this.roll.set(c.id, spin);
       const jolt = c.state === 'crash' ? Math.sin(time * 34) * Math.min(.03, c.v * .003) : 0;
-      M.compose(P.set(c.x, c.y, c.z), Q.setFromEuler(E.set(c.pitch + (c.brake && c.v > 1 ? .012 : 0), c.yaw, jolt)), S); s.body.setMatrixAt(s.n, M); s.lamp.setX(s.n, c.state === 'parked' || c.beaten ? 0 : night);
+      const over = c.air && c.roll || 0, side = -Math.sin(over) * .8; M.compose(P.set(c.x - Math.cos(c.yaw) * side, c.y + .8 * (1 - Math.cos(over)), c.z + Math.sin(c.yaw) * side), Q.setFromEuler(E.set(c.pitch + (c.brake && c.v > 1 ? .012 : 0), c.yaw, jolt + over)), S); s.body.setMatrixAt(s.n, M); s.lamp.setX(s.n, c.state === 'parked' || c.beaten ? 0 : night);
       k.wheels.forEach((w, i) => { W.copy(M).multiply(w.m); if (d < 120) W.multiply(A.makeRotationX(spin)); s.wheels[i].setMatrixAt(s.n, W); }); s.n++;
       if (d > 330 || c.state === 'parked' && !c.wreck) continue;
       const on = Math.max(night, 0), put = (x, y, z, r, g, b, size) => { v.set(x, y, z).applyMatrix4(M); glow.add(v.x, v.y, v.z, r, g, b, size); }, b = k.b, X = .43;

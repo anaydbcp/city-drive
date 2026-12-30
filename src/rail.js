@@ -2,7 +2,7 @@
 import { T, RISE, LEVELS, wx, wz, cellX, cellZ, CX, CZ, DX, DZ, key } from './network.js';
 
 export const UNDER = 1.2, TRAIN = 5.1;          // depth of the viaduct below the rails, height of a train above them
-export const MILLS = [[73, -8], [74, 1], [73, 10], [74, 19], [73, 28], [74, 37], [77, -3], [78, 6], [78, 24], [77, 33], [-17, -6], [-18, 5], [-17, 16], [-18, 27], [-17, 37], [6, -21], [18, -22], [30, -21], [44, -22]];
+export const MILLS = [[90, -10], [92, -2], [90, 6], [92, 30], [90, 38], [92, 54], [-31, -8], [-32, 2], [-31, 34], [-32, 44], [2, -30], [-4, -36], [4, -43], [64, -44], [70, -34], [73, -24], [54, 76], [60, 82], [68, 74]];
 
 // S level, U up a metre, D down a metre, P platform, L/R quarter turn. Found by a route search, checked by test/rail.test.mjs.
 export const LINES = [
