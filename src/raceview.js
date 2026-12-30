@@ -17,7 +17,7 @@ export class RaceView {
   end(result) { if (!result) return; this.t = 0; this.word.set(result === 'win' ? 'You win' : 'You lose'); this.word.el.style.color = result === 'win' ? '#7dffa0' : '#ff5146'; if (result === 'win') this.sound.win(); else this.sound.lost(); }
   update(race, dt) {
     this.ask.el.style.opacity = race.offer !== null ? 1 : 0; const n = race.count; this.beat += dt;
-    if (n !== this.was) { if (n) { this.num.set(String(n)); this.num.el.style.color = COUNT[n]; this.beat = 0; this.sound.beep(false); } else if (this.was === 1 && race.on) this.sound.beep(true); this.was = n; }
+    if (n !== this.was) { if (n) { this.num.set(String(n)); this.num.el.style.color = COUNT[n]; this.beat = 0; this.sound.countdown(false); } else if (this.was === 1 && race.on) this.sound.countdown(true); this.was = n; }
     this.num.el.style.opacity = n ? 1 : 0; if (n) this.num.el.style.transform = `scale(${(1 + .45 * Math.exp(-11 * this.beat)).toFixed(3)})`;
     this.t += dt; const k = this.t < 2.4 ? Math.min(1, this.t / .12) : Math.max(0, 1 - (this.t - 2.4) / .4); this.word.el.style.opacity = k.toFixed(2); if (k) this.word.el.style.transform = `scale(${(1 + .35 * Math.exp(-9 * this.t)).toFixed(3)})`;
   }

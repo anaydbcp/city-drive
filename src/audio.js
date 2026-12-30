@@ -73,7 +73,7 @@ export class Sound {
     if (k > .45) for (let i = 0; i < 6; i++) this.tone(to, 'sine', 2600 + Math.random() * 3600, 2200 + Math.random() * 2000, .035, .09 + Math.random() * .12, .06 + Math.random() * .35);   // glass
   }
   /** On your marks, and off; and how it went. */
-  beep(go) { if (!this.ready('beep', .2)) return; const f = go ? 1047 : 523; this.tone(this.bus, 'square', f, f, .07, go ? .55 : .2); this.tone(this.bus, 'triangle', f, f, .22, go ? .7 : .25); }
+  countdown(go) { if (!this.ready('countdown', .2)) return; const f = go ? 1047 : 523; this.tone(this.bus, 'square', f, f, .07, go ? .55 : .2); this.tone(this.bus, 'triangle', f, f, .22, go ? .7 : .25); }
   win() { if (!this.ready('race', 1)) return; for (const [f, at] of [[523, 0], [659, .12], [784, .24], [1047, .38], [1319, .38]]) { this.tone(this.bus, 'triangle', f, f, .16, .5, at); this.tone(this.bus, 'square', f, f, .03, .3, at); } }
   lost() { if (!this.ready('race', 1)) return; for (const [f, at] of [[392, 0], [349, .2], [294, .42]]) { this.tone(this.bus, 'triangle', f, f * .97, .2, .45, at); this.tone(this.bus, 'sine', f / 2, f * .48, .14, .5, at); } }
   thud(k) { if (!this.ready('thud', .15)) return; this.tone(this.bus, 'sine', 95, 30, .75 * k, .26); this.burst(this.bus, 'lowpass', 420, .8, .5 * k, .18, .4); }
