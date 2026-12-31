@@ -25,10 +25,15 @@ export function cheats(menu, up, sound) {
 #cheats i{flex:1;border-radius:.06em;background:#2f3454}
 #cheats i.own{background:#ffd84a}
 #cheats+svg{font-size:.72em}
-#cheats+svg+div{cursor:pointer;font-size:.72em;padding:.4em .8em;background:#14172b;border-radius:.42em;color:#ffd84a}`; document.head.append(css);
-  const grid = document.createElement('div'), label = new Line(), clear = document.createElement('div'), word = new Line(), show = () => cells.forEach(([id, c, pips]) => { c.className = up.levels[id] ? 'on' : ''; pips.forEach((p, i) => { p.className = i < up.levels[id] ? 'own' : ''; }); });
-  grid.id = 'cheats'; label.set('Cheats'); word.set('Clear all'); clear.append(word.el);
+#cheats+svg+div{display:flex;gap:.5em;font-size:.72em}
+#cheats+svg+div>div{cursor:pointer;padding:.4em .8em;background:#14172b;border-radius:.42em;color:#ffd84a}
+#cheats+svg+div>.on{background:#ffd84a;color:#23263f}`; document.head.append(css);
+  const grid = document.createElement('div'), label = new Line(), row = document.createElement('div'), button = (t, go) => { const b = document.createElement('div'), l = new Line(); l.set(t); b.append(l.el); b.setAttribute('role', 'button'); b.addEventListener('click', () => { go(b); sound.start(); sound.chosen(); }); row.append(b); }, show = () => cells.forEach(([id, c, pips]) => { c.className = up.levels[id] ? 'on' : ''; pips.forEach((p, i) => { p.className = i < up.levels[id] ? 'own' : ''; }); });
+  grid.id = 'cheats'; label.set('Cheats');
   const cells = IDS.map(id => { const c = document.createElement('div'), bar = document.createElement('span'), pips = Array.from({ length: UPGRADES[id].most }, () => document.createElement('i')); bar.append(...pips); c.append(icon(id), bar); c.setAttribute('role', 'button'); c.setAttribute('aria-label', UPGRADES[id].name.join(' ')); c.addEventListener('pointerenter', () => label.set(UPGRADES[id].name.join(' '))); c.addEventListener('click', () => { give(up, id); sound.start(); sound.chosen(); show(); }); return [id, c, pips]; });
-  grid.addEventListener('pointerleave', () => label.set('Cheats')); clear.addEventListener('click', () => { for (const id of IDS) up.levels[id] = 0; up.keys = []; if (up.offer) up.next(); show(); });
-  grid.append(...cells.map(c => c[1])); menu.box.firstChild.append(grid, label.el, clear); const open = menu.show; menu.show = function (v) { show(); open.call(this, v); };
+  grid.addEventListener('pointerleave', () => label.set('Cheats'));
+  // No waiting: everything that runs down is full again a moment later
+  let endless = false; const step = up.step; up.step = function (...a) { step.apply(this, a); if (endless) for (const id in this.charge) this.charge[id] = id === 'oil' ? this.levels.oil : 1; };
+  button('Infinite', b => { endless = !endless; b.className = endless ? 'on' : ''; b.setAttribute('aria-pressed', endless); }); button('Clear all', () => { for (const id of IDS) up.levels[id] = 0; up.keys = []; if (up.offer) up.next(); show(); });
+  grid.append(...cells.map(c => c[1])); menu.box.firstChild.append(grid, label.el, row); const open = menu.show; menu.show = function (v) { show(); open.call(this, v); };
 }
