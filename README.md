@@ -48,6 +48,7 @@ Pull up next to one and press E to race: you are both put on a starting line, an
 | R | Deal other cards, once for each pick |
 | 1 to 4 | Use your upgrades: the first one you got that needs a key is on 1, the next on 2, and so on |
 | E, next to another player | Race |
+| R, when no cards are up | Teleport to another player |
 | Escape | Menu: volume, and the new or the old way of driving |
 
 ## Run it locally

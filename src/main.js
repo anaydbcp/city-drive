@@ -163,12 +163,21 @@ const report = force => net.report(Object.assign(Object.create(car), { parcel: !
 /** Start on a free stretch of road, not on top of somebody. */
 function berth() {
   const s = Math.sin(car.yaw), c = Math.cos(car.yaw), x0 = car.x, z0 = car.z; for (const d of [0, 9, -9, 18, -18, 27, -27, 36, -36, 45]) {
-    const x = x0 + s * d, z = z0 + c * d, g = city.ground(x, z, car.y + 1.6); if (g.kind !== 'road' || Math.abs(g.y - car.y) > .5 || city.solid.hit(x, z, 1.6, g.y + .2, 1.4) || crowd.some(o => Math.hypot(o.x - x, o.z - z) < 7)) continue; car.x = x; car.z = z; break;
-  } px = car.x; pz = car.z;
+    const x = x0 + s * d, z = z0 + c * d, g = city.ground(x, z, car.y + 1.6); if (g.kind !== 'road' || Math.abs(g.y - car.y) > .5 || city.solid.hit(x, z, 1.6, g.y + .2, 1.4) || crowd.some(o => Math.hypot(o.x - x, o.z - z) < 7)) continue; car.x = px = x; car.z = pz = z; return true;
+  } px = car.x; pz = car.z; return false;
 }
+/** R: over to another player, the next one along with each press. Tried for a few seconds, in case they are in the air or in a tight spot. */
+const join = { t: 0, id: 0 };
+function visit(dt) {
+  if (join.t <= 0) return; join.t -= dt; const o = crowd.find(q => q.id === join.id); if (!o || bust || race.on) { join.t = 0; return; }
+  const was = { x: car.x, y: car.y, z: car.z, yaw: car.yaw }, g = city.ground(o.x, o.z, o.y + 1.6), v = [car.vx, car.vz, car.vy, car.yawRate, car.steer, car.slip, car.pitch, car.roll, car.push, car.airborne]; line({ x: o.x, y: g.y, z: o.z, yaw: o.yaw });
+  if (!berth()) { line(was); [car.vx, car.vz, car.vy, car.yawRate, car.steer, car.slip, car.pitch, car.roll, car.push, car.airborne] = v; return; }
+  join.t = push.t = sunk = 0; warp = true; dry.length = 0; dry.push({ x: car.x, y: car.y, z: car.z, yaw: car.yaw }); for (const c of [...traffic.cars]) if (Math.hypot(c.x - car.x, c.z - car.z) < 9 && Math.abs(c.y - car.y) < 6) traffic.remove(c); report(true);
+}
+const other = () => { const l = [...crowd].sort((a, b) => a.id - b.id); return l.find(o => o.id > join.id) || l[0]; };
 function together(dt) {
   if (settle > 0 && (settle -= dt, crowd.some(o => Math.hypot(o.x - car.x, o.z - car.z) < 6))) { settle = 0; if (Math.abs(car.speed) < 2) berth(); }
-  net.step(dt); crowd = [...net.players.values()]; traffic.others = crowd; traffic.guests = [...net.guests.values()]; courier.rivals = crowd.filter(o => !o.parcel); if (net.on) { if (!bust?.mine) show(); const late = net.clock - traffic.time; if (late > 1) traffic.time += late; else traffic.time += Math.max(-dt * .3, late * dt); }
+  net.step(dt); crowd = [...net.players.values()]; visit(dt); traffic.others = crowd; traffic.guests = [...net.guests.values()]; courier.rivals = crowd.filter(o => !o.parcel); if (net.on) { if (!bust?.mine) show(); const late = net.clock - traffic.time; if (late > 1) traffic.time += late; else traffic.time += Math.max(-dt * .3, late * dt); }
   if (!bust?.mine) services.debt = performance.now() - lastKey > 60000 && Math.abs(car.speed) < 1 && !services.hunt?.caught || race.on ? 0 : wanted.own;   // the police go after each player for their own damage only, and nobody bothers with a player who has walked away from the keys
   for (const c of parked) if (c.by) { if (sim - c.heard > 3) { c.by = 0; continue; } const q = c.to, k = 1 - Math.exp(-11 * dt); q.x += q.vx * dt; q.z += q.vz * dt; q.vx *= Math.exp(-2 * dt); q.vz *= Math.exp(-2 * dt); c.vx = q.vx; c.vz = q.vz; c.v = Math.hypot(q.vx, q.vz); c.x += (q.x - c.x) * k; c.z += (q.z - c.z) * k; c.y += (q.y - c.y) * k; let a = q.yaw - c.yaw; a -= Math.round(a / 6.283185) * 6.283185; c.yaw += a * k; }
   if (net.on && crowd.length && (trainT -= dt) <= 0) { trainT = 4; if (crowd.every(o => o.id > net.id)) net.say({ t: 'tr', l: trains.tell() }); }
@@ -200,7 +209,7 @@ function arrest(dt) {
 const KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'mirror' };
 let lastKey = performance.now(); const held = new Set(), on = d => !(bust?.mine && bust.t < 4.6) && [...held].some(k => KEYS[k] === d);   // no driving while under arrest
 const drive = old => { car.setMode(old); traffic.chase = PURSUIT[old ? 'old' : 'new']; }, menu = new Menu(old => { if (!race.on) drive(old); }, (v, byHand) => { sound.volume(v); if (byHand) { sound.start(); sound.tick(.4, true); } });   // a change during a race counts from the end of it
-addEventListener('keydown', e => { lastKey = performance.now(); if (menu.key(e)) return; const n = digit(e); if (menu.open ? n : !bust && !race.on && cards.key(e)) return; if (n) { if (!e.repeat && !bust && !race.on) powers.press(n); return; } if (e.code === 'KeyE' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) race.ask(car); if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
+addEventListener('keydown', e => { lastKey = performance.now(); if (menu.key(e)) return; const n = digit(e); if (menu.open ? n : !bust && !race.on && cards.key(e)) return; if (n) { if (!e.repeat && !bust && !race.on) powers.press(n); return; } if (e.code === 'KeyR' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !menu.open && !bust && !race.on && crowd.length) { join.id = other().id; join.t = 3; } if (e.code === 'KeyE' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) race.ask(car); if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
 addEventListener('keyup', e => { held.delete(e.code); if (digit(e)) powers.release(digit(e)); if (e.key === 'Meta') held.clear(); });
 addEventListener('blur', () => { held.clear(); up.douse(); });
 document.addEventListener('visibilitychange', () => { cards.pause(); if (document.hidden) { held.clear(); up.douse(); race.quit(); net.say({ t: 'away' }); } net.hidden = document.hidden; sound.pause(document.hidden); });
