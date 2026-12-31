@@ -31,7 +31,7 @@ export class Powers {
   }
   /** While the cards are up, and for a moment after: no arrests and no bills. */
   get shield() { return this.shut > 0; }
-  /** An arrest, a race: the car is an ordinary one again. */
+  /** An arrest: the car is an ordinary one again. The start of a race: everything in use stops, and carries on from the line. */
   rest() { const c = this.car; c.top = TOP_SPEED; c.zeal = 1; c.heft = N.heft[0]; c.thrust = 0; c.wings = 0; this.wings = false; this.slid = this.kick = this.pass = 0; this.up.douse(); this.up.lit = 0; this.ball.set(0, c); }
   clear() { this.up.clear(); this.rest(); this.shut = 0; for (const p of this.puddles) p.left = 0; }
 
@@ -48,7 +48,7 @@ export class Powers {
   say(type, what = null) { this.events.push({ type, what }); return null; }
 
   // ---- all the time
-  /** Every step of the car, right after it has moved. idle: a race or an arrest. */
+  /** Every step of the car, right after it has moved. idle: an arrest. */
   step(dt, idle = false) {
     const { up, car } = this, l = up.levels; this.t += dt; this.shut = Math.max(0, this.shut - dt); if (idle) { if (!this.idle) { this.rest(); this.idle = true; } car.touch = 0; return; } this.idle = false;
     const v = Math.abs(car.speed), sliding = !car.airborne && v > 9 && (car.old ? car.drift > .45 : Math.abs(car.slip) > .2 * v); up.step(dt, sliding, car.airborne);
