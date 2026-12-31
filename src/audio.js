@@ -53,7 +53,7 @@ export class Sound {
   /** Called once a frame. s: {speed, throttle, slip, air, grass, tunnel}; cars: nearby traffic; eye: listener */
   update(s, cars, eye) {
     if (!this.ctx || this.ctx.state !== 'running') return; const v = Math.abs(s.speed), on = s.throttle > 0;
-    const G = [0, 9, 17, 26, 36, 52]; if (v > G[this.gear + 1] - .5 && this.gear < 4) { this.gear++; this.dip = .13; } else if (this.gear && v < G[this.gear] - 3.5) this.gear--;
+    const G = [0, 9, 17, 26, 36, 52 + (s.more || 0)]; if (v > G[this.gear + 1] - .5 && this.gear < 4) { this.gear++; this.dip = .13; } else if (this.gear && v < G[this.gear] - 3.5) this.gear--;
     this.dip = Math.max(0, (this.dip || 0) - 1 / 60); const lo = this.gear ? G[this.gear] * .55 : 0, r = Math.min(1.08, (v - lo) / (G[this.gear + 1] - lo)), target = s.air && on ? 1.15 : Math.max(.13 + (on && v < 4 ? .2 : 0), .16 + r * .8) - this.dip * 1.6;
     this.rpm += (target - this.rpm) * .16; const f = 38 + this.rpm * 150; for (const [o, k] of this.osc) this.set(o.frequency, f * k, .02);
     this.set(this.exhaust.frequency, 240 + this.rpm * (on ? 2300 : 900), .04); this.set(this.engine.gain, (on ? .20 : .10) + this.rpm * (on ? .08 : .02)); this.set(this.intake.gain, on ? this.rpm * .028 : .003);
@@ -80,6 +80,17 @@ export class Sound {
   lost() { if (!this.ready('race', 1)) return; for (const [f, at] of [[392, 0], [349, .2], [294, .42]]) { this.tone(this.bus, 'triangle', f, f * .97, .2, .45, at); this.tone(this.bus, 'sine', f / 2, f * .48, .14, .5, at); } }
   /** One more of whatever the player is up to: a short note, higher each time. */
   feat(n) { if (!this.ready('feat', .08)) return; const f = 392 * 2 ** ([0, 2, 4, 7, 9][n % 5] / 12 + Math.min(2, Math.floor(n / 5))); this.tone(this.bus, 'triangle', f, f, .15, .16); this.tone(this.bus, 'triangle', f * 1.5, f * 1.5, .1, .22, .06); }
+  /** Upgrades: cards dealt, one chosen, and everything the player can do with them. */
+  deal() { if (!this.ready('deal', .1)) return; for (const at of [0, .06, .12]) this.tone(this.bus, 'triangle', 620 + at * 2400, 880 + at * 2400, .1, .08, at); this.burst(this.bus, 'highpass', 3600, .6, .1, .12, .6); }
+  chosen() { if (!this.ready('chosen', .1)) return; for (const [f, at] of [[392, 0], [587, .07], [784, .14], [1175, .21]]) { this.tone(this.bus, 'triangle', f, f, .15, .34, at); this.tone(this.bus, 'square', f, f, .025, .2, at); } }
+  dud() { if (!this.ready('dud', .12)) return; this.tone(this.bus, 'square', 150, 110, .07, .09); }
+  nitro(on) { if (!this.ready(on ? 'nitro' : 'burn', on ? .2 : .1)) return; if (on) { this.tone(this.bus, 'sine', 70, 170, .5, .35); this.burst(this.bus, 'bandpass', 700, .7, .5, .5, 3); } else this.burst(this.bus, 'bandpass', 900 + Math.random() * 300, .6, .2, .22, 1.5); }
+  boing() { if (!this.ready('boing', .2)) return; for (const [f, at] of [[150, 0], [225, .07], [170, .15], [250, .22]]) this.tone(this.bus, 'triangle', f, f * 1.7, .26 - at * .6, .13, at); this.burst(this.bus, 'lowpass', 700, .8, .3, .1); }
+  unfold(open) { if (!this.ready('unfold', .1)) return; this.burst(this.bus, 'bandpass', open ? 500 : 1300, .8, .34, .24, open ? 3 : .4); }
+  quake(k) { if (!this.ready('quake', .2)) return; this.tone(this.bus, 'sine', 90, 24, .9 * k, .8); this.burst(this.bus, 'lowpass', 900, .6, .7 * k, .6, .15); }
+  clank(k) { if (!this.ready('clank', .07)) return; for (const f of [311, 523, 987]) this.tone(this.bus, 'triangle', f, f * .97, .12 * k, .4); this.tone(this.bus, 'sine', 95, 40, .5 * k, .2); }
+  splat() { if (!this.ready('splat', .1)) return; this.tone(this.bus, 'sine', 320, 70, .35, .16); this.burst(this.bus, 'lowpass', 1100, 1.4, .4, .22, .25); }
+  zap() { if (!this.ready('zap', .2)) return; for (const m of [1, 1.26, 1.5]) this.tone(this.bus, 'sawtooth', 294 * m, 288 * m, .1, .55); for (let i = 0; i < 6; i++) this.tone(this.bus, 'square', 1800 + Math.random() * 1800, 300, .04, .07, .12 + i * .07); this.tone(this.bus, 'sine', 1200, 60, .3, .7, .05); }
   /** Into the sea. */
   splash() { if (!this.ready('splash', .5)) return; this.burst(this.bus, 'lowpass', 1500, .6, .7, .9, .25); this.burst(this.bus, 'highpass', 2200, .5, .22, 1.3, .6); }
   /** The hollow whoomp of a hit hard enough to slow time. */

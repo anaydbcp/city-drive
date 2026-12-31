@@ -18,7 +18,7 @@ export class Wanted {
   /** Playing together: the counters belong to everybody. */
   follow(c) { if (this.frozen) return; this.shared = true; this.money = c.money; this.total = c.total; this.parcels = c.parcels; this.time = c.time; }
   charge(label, amount, victim = null, told = amount) {
-    if (this.frozen || !(amount > 0)) return 0; this.money -= amount; this.total += amount; this.own += amount; this.log[label] = (this.log[label] || 0) + 1; this.onCharge?.(amount);
+    if (this.frozen || this.shield || !(amount > 0)) return 0; this.money -= amount; this.total += amount; this.own += amount; this.log[label] = (this.log[label] || 0) + 1; this.onCharge?.(amount);
     this.report(told, victim); return amount;
   }
   /** A delivery wipes out whatever is owed. */
@@ -32,7 +32,7 @@ export class Wanted {
   building(power) { if (power < 3 || !this.fresh('wall', .4)) return 0; return this.charge('Property', round(power ** 1.5 * 8)); }
   /** Damage that goes on and on: charged by the metre for as long as it lasts. */
   grind(label, dollars, victim = null) {
-    if (this.frozen || !(dollars > 0)) return 0; let r = this.rubs.get(label); if (!r || this.t - r.t > 1) this.rubs.set(label, r = { owed: 0, sum: 0, told: 0 }); r.t = this.t; r.owed += dollars; const n = Math.floor(r.owed / 10) * 10; if (!n) return 0;
+    if (this.frozen || this.shield || !(dollars > 0)) return 0; let r = this.rubs.get(label); if (!r || this.t - r.t > 1) this.rubs.set(label, r = { owed: 0, sum: 0, told: 0 }); r.t = this.t; r.owed += dollars; const n = Math.floor(r.owed / 10) * 10; if (!n) return 0;
     r.owed -= n; r.sum += n; const tell = r.sum - r.told >= 300; if (tell) r.told = r.sum; return this.charge(label, n, victim, tell ? 300 : 0);
   }
   scrape(metres) { return this.grind('Scraping', metres * 22); }

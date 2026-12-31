@@ -3,7 +3,8 @@ import { loadScene, material } from './assets.js';
 import { lit, headlamps } from './lighting.js';
 
 const SCALE = 1.5, R = 0.95, SPAN = 0.95, HEIGHT = 1.6;
-export const TOP_SPEED = 46;
+export const TOP_SPEED = 46, HEFT = 1.25;
+const FASTEST = 78;   // beyond this a step would be long enough to jump through a thin wall or miss the foot of a steep ramp
 const REACH = 2.6;   // how far above the wheels a surface still counts as ground (steep ramps at full speed need ~1.2)
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
@@ -13,7 +14,7 @@ const GRIP = 20, REAR = 1.1, PEAK = .14;      // cornering a tyre can give; the 
 const LIFT = .14;                             // how much weight moves between the axles when braking or accelerating
 const PULL = 13, POWER = 290, DRAG = .0012, ROLL = 1, ENGINE = 1.4;
 const BRAKES = 25, FRONT = .62, STOP = 1.3;             // full braking, and the front axle's part of it
-const HOP = 21;                               // gravity while the car is off a crest: a little light, so it is felt
+const HOP = 21, LEAP = 24;                               // gravity while the car is off a crest: a little light, so it is felt
 const LOCK = .46, HOLD = .3, GEARS = [0, 9, 17, 26, 36, 99];
 const ramp = (v, lo, hi) => { const t = clamp((v - lo) / (hi - lo), 0, 1); return t * t * (3 - 2 * t); };
 /** Share of a tyre's grip at a slip angle: climbs to 1 at PEAK, then eases off to about .85 when it slides. */
@@ -28,14 +29,15 @@ const lean = k => PEAK / 2.32 * Math.tan(Math.asin(clamp(k, -.985, .985)) / 1.35
  */
 export class CarPhysics {
   constructor(ground, colliders, x, z, yaw) {
-    Object.assign(this, { ground, colliders });
+    Object.assign(this, { ground, colliders, roof: null });
+    this.top = TOP_SPEED; this.zeal = 1; this.heft = HEFT; this.thrust = 0; this.most = TOP_SPEED; this.wings = 0;   // what upgrades change: top speed, engine power, weight in a collision, a push from behind and the speed at which that push ends, wings
     this.spawn = [x, z, yaw]; this.reset();
   }
   reset() {
     [this.x, this.z, this.yaw] = this.spawn;
     this.y = this.ground(this.x, this.z, 2).y;
     this.vx = this.vz = this.vy = this.yawRate = this.steer = 0;
-    this.pitch = this.roll = this.slip = this.impact = this.climb = 0; this.airborne = this.hop = false; this.braking = false; this.landing = 0; this.drift = 0; this.kind = 'road';
+    this.pitch = this.roll = this.slip = this.impact = this.climb = 0; this.airborne = this.hop = this.sprung = false; this.touch = 0; this.braking = false; this.landing = 0; this.drift = 0; this.kind = 'road';
     this.pedal = this.gas = this.wait = this.shift = this.gear = this.push = this.wheel = this.slideF = this.slideR = 0;
   }
   get speed() { return this.vx * Math.sin(this.yaw) + this.vz * Math.cos(this.yaw); }
@@ -63,7 +65,7 @@ export class CarPhysics {
     let pull = 0, brakeF = 0, brakeR = 0, w = this.yawRate;
     const beta = Math.atan2(l, Math.max(a, 1));
     if (this.pedal > 0 && this.braking) { const b = BRAKES * this.pedal * mu * Math.min(1, a / 1.2 + .25); brakeF = Math.min(b * FRONT, front * STOP * .95); brakeR = Math.min(b * (1 - FRONT), rear * STOP * .85); }   // a tyre holds better along the car than across it
-    else if (throttle >= 0) pull = this.gas * Math.min(PULL * (grass ? .7 : 1), POWER / Math.max(a, 1)) * (1 - ramp(f - clamp(this.pitch, 0, .3) * 34, TOP_SPEED - 1.5, TOP_SPEED + .8)) * (this.shift ? .45 : 1);
+    else if (throttle >= 0) pull = this.gas * Math.min(PULL * (grass ? .7 : 1), POWER / Math.max(a, 1)) * this.zeal * (1 - ramp(f - clamp(this.pitch, 0, .3) * 34, this.top - 1.5, this.top + .8)) * (this.shift ? .45 : 1);
     else if (f <= .3) pull = -11 * Math.max(0, 1 - a / 14);
     pull = clamp(pull, -rear * .95, rear * 1.25);
     // sideways: the wheels are held at an angle to where the nose is really going, so full lock asks for all the front tyres have and never more, and
@@ -92,7 +94,7 @@ export class CarPhysics {
 
   /** Meet another vehicle as a rigid body, then carry the result back into the driving model. */
   meet(other, collide) {
-    const me = { x: this.x, y: this.y, z: this.z, yaw: this.yaw, vx: this.vx, vz: this.vz, w: this.yawRate, mass: 1.25, half: 2, wide: R };
+    const me = { x: this.x, y: this.y, z: this.z, yaw: this.yaw, vx: this.vx, vz: this.vz, w: this.yawRate, mass: this.heft, half: 2, wide: R };
     const c = collide(me, other); if (!c) return null;
     this.x = me.x; this.z = me.z; this.vx = me.vx; this.vz = me.vz; this.yawRate = clamp(me.w, -3.2, 3.2); this.impact = Math.max(this.impact, c.power * .8); return c;
   }
@@ -110,7 +112,7 @@ export class CarPhysics {
     if (!this.airborne) {
       if (throttle > 0) {
         if (f < -0.3) { f += 48 * dt; this.braking = true; }
-        else f += 25 * Math.max(0, 1 - Math.pow(Math.max(0, f) / (grass ? 24 : TOP_SPEED), 1.7)) * dt;
+        else if (f > this.top) f -= (f - this.top) * .7 * dt; else f += 25 * this.zeal * Math.max(0, 1 - Math.pow(Math.max(0, f) / (grass ? 24 : this.top), 1.7)) * dt;
       } else if (throttle < 0) {
         if (f > 0.3) { f = Math.max(0, f - 48 * dt); this.braking = true; }
         else f -= 17 * Math.max(0, 1 - Math.abs(Math.min(0, f)) / 14) * dt;
@@ -132,7 +134,7 @@ export class CarPhysics {
 
     if (!this.airborne) {
       const kept = l * Math.exp(-(9 - 6.9 * this.drift) * dt);
-      if (throttle > 0 && f > 0 && f < TOP_SPEED) f += Math.abs(l - kept) * 0.1 * this.drift;   // power carries the car out of the slide
+      if (throttle > 0 && f > 0 && f < this.top) f += Math.abs(l - kept) * 0.1 * this.drift;   // power carries the car out of the slide
       l = kept;
     }
     this.wheel = undefined; return [f, l];
@@ -141,6 +143,14 @@ export class CarPhysics {
   /** Change between the two driving models, also on the move. */
   setMode(old) { this.old = old; this.drift = this.pedal = this.gas = this.wait = this.shift = this.push = this.slideF = this.slideR = 0; this.wheel = old ? undefined : 0; }
 
+  /** Off the ground by itself, whatever is underneath. */
+  leap(v) { this.vy = v + clamp(this.climb, 0, 16); this.airborne = this.hop = this.sprung = true; this.y = Math.max(this.y, this.ground(this.x, this.z, this.y + REACH).y) + .1; this.climb = 0; }   // a road going up gives its own speed as well
+  /** On wings: the car goes where its nose points, sinks slowly and hardly loses any speed. */
+  soar(dt, throttle, steerInput, f, v) {
+    if (this.old) this.steer += (steerInput - this.steer) * (1 - Math.exp(-(steerInput ? 7 : 11) * dt)); else this.controls(dt, throttle, steerInput, f, v);
+    const a = this.steer * (.75 + .25 * this.wings) * dt, q = Math.cos(a), r = Math.sin(a), vx = this.vx; this.vx = vx * q + this.vz * r; this.vz = this.vz * q - vx * r; this.yaw += a; this.yawRate = a / dt; this.push *= Math.exp(-6 * dt); this.drift = 0;
+  }
+
   step(dt, throttle, steerInput) {
     const x0 = this.x, z0 = this.z, yaw0 = this.yaw;
     const g0 = this.ground(this.x, this.z, this.y + REACH);
@@ -148,13 +158,15 @@ export class CarPhysics {
     let f = this.vx * s + this.vz * c, l = this.vx * c - this.vz * s;   // forward, left
     const grass = !this.airborne && g0.kind === 'grass'; this.kind = g0.kind;
 
-    if (this.old) [f, l] = this.classic(dt, f, l, throttle, steerInput, grass);
+    const soaring = this.airborne && this.wings > 0; if (soaring) this.soar(dt, throttle, steerInput, f, Math.hypot(f, l));
+    else if (this.old) [f, l] = this.classic(dt, f, l, throttle, steerInput, grass);
     else { this.controls(dt, throttle, steerInput, f, Math.hypot(f, l)); if (this.airborne) { if (this.hop) { const a = clamp(this.steer * .5, -.5, .5) * dt, q = Math.cos(a), r = Math.sin(a), vx = this.vx; this.vx = vx * q + this.vz * r; this.vz = this.vz * q - vx * r; this.yaw += a; this.yawRate = a / dt; } else { this.yawRate *= Math.exp(-.5 * dt); this.yaw += this.yawRate * dt; } this.push *= Math.exp(-6 * dt); }
     else for (let i = 0; i < 4; i++) { [f, l] = this.tyres(dt / 4, f, l, throttle, grass); this.yaw += this.yawRate * dt / 4; }
     this.drift = ramp(Math.abs(Math.atan2(l, Math.max(4, Math.abs(f)))), .1, .4) * ramp(Math.hypot(f, l), 5, 10); }
     this.slip = l;
-    const s2 = Math.sin(this.yaw), c2 = Math.cos(this.yaw), wxv = this.airborne && !this.old ? this.vx : (this.old ? s * f + c * l : s2 * f + c2 * l), wzv = this.airborne && !this.old ? this.vz : (this.old ? c * f - s * l : c2 * f - s2 * l);
+    const s2 = Math.sin(this.yaw), c2 = Math.cos(this.yaw), free = this.airborne && (!this.old || soaring), wxv = free ? this.vx : (this.old ? s * f + c * l : s2 * f + c2 * l), wzv = free ? this.vz : (this.old ? c * f - s * l : c2 * f - s2 * l);
     this.vx = wxv; this.vz = wzv;
+    if (this.thrust > 0) { const v = this.vx * s2 + this.vz * c2, a = this.thrust * clamp((Math.min(FASTEST, this.most) - v) / 4, 0, 1) * (this.airborne ? .6 : 1) * dt; this.vx += s2 * a; this.vz += c2 * a; }
     this.x += this.vx * dt; this.z += this.vz * dt;
 
     this.impact *= Math.exp(-6 * dt); this.rub = Math.max(0, (this.rub || 0) - dt);
@@ -183,8 +195,10 @@ export class CarPhysics {
       this.x = x0; this.z = z0; this.yaw = yaw0; this.vx *= 0.5; this.vz *= 0.5; this.yawRate = 0;
     }
 
+    // After a leap there may be a deck overhead: the car bumps its roof instead of coming out on top
+    let reach = this.y + REACH; if ((this.sprung || soaring) && this.airborne && this.roof) { const over = this.roof(this.x, this.z, this.y + .5); reach = Math.min(reach, over + .2); if (this.vy > 0 && this.y + HEIGHT > over) { this.y = Math.min(this.y, over - HEIGHT); this.vy = 0; } }
     // Follow the ground, or fall when there is none within reach.
-    const at = (df, dl) => this.ground(this.x + s2 * df + c2 * dl, this.z + c2 * df - s2 * dl, this.y + REACH).y;
+    const at = (df, dl) => this.ground(this.x + s2 * df + c2 * dl, this.z + c2 * df - s2 * dl, reach).y;
     const F = 1.0, L = 0.75;
     const fl = at(F, L), fr = at(F, -L), bl = at(-F, L), br = at(-F, -L), h = (fl + fr + bl + br) / 4;
     // Over a crest at speed the road falls away faster than the car can follow, and for a moment it flies
@@ -193,11 +207,12 @@ export class CarPhysics {
     if (crest) { this.hop = true; this.vy = clamp(this.climb, -14, 7); this.airborne = true; }
     if (this.y - h > 1.0 || (this.airborne && this.y + this.vy * dt > h)) {
       if (!this.airborne) this.hop = false;
-      this.airborne = true; this.vy -= (this.hop && this.y - h < 3 ? HOP : 34) * dt; this.y += this.vy * dt; if (this.hop) this.pitch += (clamp(Math.atan2(-this.vy, Math.max(12, Math.hypot(this.vx, this.vz))), -.3, .4) - this.pitch) * (1 - Math.exp(-3 * dt));
-      if (this.y <= h) { this.landing = Math.max(this.landing, -this.vy); this.y = h; this.airborne = false; this.vy = 0; this.rest = .3; this.climb = 0; }
+      this.airborne = true; this.vy -= (this.sprung ? LEAP : this.hop && this.y - h < 3 ? HOP : 34) * dt; if (soaring) { const sink = -(8.5 - 2 * this.wings); if (this.vy < sink) this.vy += (sink - this.vy) * (1 - Math.exp(-7 * dt)); } this.y += this.vy * dt; if (this.hop) this.pitch += (clamp(Math.atan2(-this.vy, Math.max(12, Math.hypot(this.vx, this.vz))), -.3, .4) - this.pitch) * (1 - Math.exp(-3 * dt));
+      if (this.y <= h) { this.touch = -this.vy; this.landing = Math.max(this.landing, -this.vy); this.y = h; this.airborne = this.sprung = false; this.vy = 0; this.rest = .3; this.climb = 0; }
     } else {
+      if (this.airborne) this.touch = -this.vy;
       if (this.airborne) this.landing = Math.max(this.landing, this.hop ? Math.max(0, -this.vy - Math.max(0, Math.sin(this.pitch) * Math.hypot(this.vx, this.vz))) : -this.vy);
-      if (this.airborne) { this.climb = 0; this.rest = .3; } this.airborne = this.hop = false; this.vy = 0; const was = this.y;
+      if (this.airborne) { this.climb = 0; this.rest = .3; } this.airborne = this.hop = this.sprung = false; this.vy = 0; const was = this.y;
       this.y += (h - this.y) * (1 - Math.exp(-40 * dt)); this.climb += ((this.y - was) / dt - this.climb) * (1 - Math.exp(-22 * dt));
     }
     if (!this.airborne) {

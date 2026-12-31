@@ -311,7 +311,7 @@ export class Services {
   rammed(c, power, share, dt) {
     const h = this.hunt, p = this.player; if (!h || h.caught || !h.cars.includes(c)) return; if (c.post) { if (power > 2.5) this.knockout(c, power); return; } const v = Math.hypot(p.vx, p.vz);
     if (share > .4 && power > 4 && !(c.bashed > this.t)) { c.bashed = this.t + .4; c.hurt = (c.hurt || 0) + power * Math.min(1, share * 1.3); if (c.hurt > TOUGH) { this.knockout(c, power); return; } }
-    if (h.dazed > this.t) return;   // a moment to get away after taking one out
+    if (h.dazed > this.t || this.shield || c.stun > 0 && c.out > 0) return;   // a moment to get away after taking one out; and a car that has been put out of action catches nobody
     if (power > 2.5 && share < (v < 12 ? .6 : .45) && !(c.struck > this.t)) { c.struck = this.t + .5; h.grip += v < 12 ? 1 : [.4, .4, .36, .28, .24][h.tier || 0]; } else if (v < 5) h.grip += dt * 1.2;
     if (h.grip >= 1) { h.caught = .01; for (const q of h.cars) if (!q.aim) q.vcap = 0; else if (q === c) q.aim.v = 0; this.count('caught'); this.events.push({ type: 'caught', car: c }); this.onCaught?.(); }
   }

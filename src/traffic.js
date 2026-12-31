@@ -126,6 +126,7 @@ export const vehicle = o => Object.assign({
   nerve: 1, head: .95, react: 0, pull: ACCEL, patience: 12, lag: 0, letT: 0, boxed: false, long: 0, turnT: 0, apart: 0, loose: 0, ax: 0, az: 0, stall: 0, warnT: 0, warn: false, owed: 0, meet: null, meetT: 0, dodge: null, dodged: 0,
   siren: false, beacon: false, hazard: false, flee: false, wreck: false, steam: false, burn: 0, pace: undefined, cool: 20, job: null, chore: null, keep: false, tail: 0, tow: null, ice: undefined, spray: null, tickT: 0,
   still: 0, age: 0, vy: 0, lost: false, air: null, from: null, blend: 0, arc: null, hunting: false, homing: false, beaten: false, chasing: null, post: null, tactic: null, way: null, aim: null, stun: 0, shaken: 0, bend: 0, look: 0, reverse: 0, jam: 0, run: 0, swing: 0, hurt: 0, flung: 0, byPlayer: undefined, moved: false, asleep: false, gone: false,
+  out: 0, dead: 0, slick: 0, oiled: 0, brushed: 0, shoved: 0, pinned: 0, links: 0,   // what the player's upgrades have done to it (powers.js)
 }, o);
 export class Traffic {
   /** models: [{ half: length / 2, wide: width / 2, mass }]; ground(x, z, yMax) -> {y}; solid: collision world */
@@ -517,7 +518,7 @@ export class Traffic {
     const L = Math.hypot(x1 - x0, z1 - z0), n = Math.ceil(L / 1.6); if (!this.ground) return L; for (let i = 1; i <= n; i++) { const x = x0 + (x1 - x0) * i / n, z = z0 + (z1 - z0) * i / n, g = this.ground(x, z, y + 1.6); if (g.kind === 'water' || Math.abs(g.y - y) > 1.3 || this.solid && this.solid.hit(x, z, r, g.y + .25, 1.3)) return L * (i - 1) / n; y = g.y; } return L;
   }
   hound(car, dt) {
-    const s = Math.sin(car.yaw), c = Math.cos(car.yaw), aim = car.aim; let f = car.vx * s + car.vz * c, l = car.vx * c - car.vz * s; car.stun = Math.max(0, car.stun - dt); let turn = 0, want = 0;
+    const s = Math.sin(car.yaw), c = Math.cos(car.yaw), aim = car.aim; let f = car.vx * s + car.vz * c, l = car.vx * c - car.vz * s; car.stun = Math.max(0, car.stun - dt); if (!car.stun) car.out = 0; let turn = 0, want = 0;
     if (aim && !car.stun) {
       const D = Math.hypot(aim.x - car.x, aim.z - car.z), dir = Math.atan2(aim.x - car.x, aim.z - car.z);
       if ((car.look -= dt) <= 0) {   // pick the clearest way that still leads there
@@ -530,8 +531,8 @@ export class Traffic {
       car.jam = Math.abs(f) < 1.2 && aim.v > 3 ? car.jam + dt : 0; if (car.jam > .6) { car.reverse = .9; car.jam = 0; car.swing = -Math.sign(err) || 1; }
       if (car.reverse > 0) { car.reverse -= dt; want = -8; turn = car.swing * 1.6; } else turn = Math.max(-1, Math.min(1, err * 3.2)) * Math.min(this.chase.most, this.chase.turn / Math.max(5, Math.abs(f))) * Math.min(1, Math.abs(f) / 3);
     }
-    f += Math.max(-this.chase.stop * dt, Math.min(Math.min(this.chase.pull, this.chase.power / Math.max(1, Math.abs(f))) * dt, want - f));
-    l *= Math.exp(-6.5 * dt); car.w *= Math.exp(-5 * dt); car.yaw += (turn + car.w) * dt; car.slip = Math.abs(l) + Math.abs(turn) * Math.max(0, f - 14) * .16; car.brake = want < f - 2; car.blink = 0; car.acc = 0;
+    if (!(car.slick > 0)) f += Math.max(-this.chase.stop * dt, Math.min(Math.min(this.chase.pull, this.chase.power / Math.max(1, Math.abs(f))) * dt, want - f));
+    if (car.slick > 0) { car.slick -= dt; f *= Math.exp(-.5 * dt); l *= Math.exp(-.8 * dt); car.w *= Math.exp(-.6 * dt); } else { l *= Math.exp(-6.5 * dt); car.w *= Math.exp(-5 * dt); } car.yaw += (turn + car.w) * dt; car.slip = Math.abs(l) + Math.abs(turn) * Math.max(0, f - 14) * .16; car.brake = want < f - 2; car.blink = 0; car.acc = 0;
     const S = Math.sin(car.yaw), C = Math.cos(car.yaw), x0 = car.x, z0 = car.z; car.vx = S * f + C * l; car.vz = C * f - S * l; car.x += car.vx * dt; car.z += car.vz * dt;
     if (this.solid) for (const o of [car.half - car.wide, 0, car.wide - car.half]) { const h = this.solid.hit(car.x + S * o, car.z + C * o, car.wide, car.y, 1.8); if (!h) continue; car.x += h.nx * h.depth; car.z += h.nz * h.depth; const vn = car.vx * h.nx + car.vz * h.nz; if (vn < 0) { car.vx -= 1.15 * vn * h.nx; car.vz -= 1.15 * vn * h.nz; if (vn < -5) this.events.push({ type: 'wall', car, x: car.x + S * o - h.nx * car.wide, y: car.y + .8, z: car.z + C * o - h.nz * car.wide, power: -vn }); } }
     if (this.ground) { const g = this.ground(car.x, car.z, car.y + 1.6); if (g.kind === 'water' || g.y < car.y - 1.6 || !Number.isFinite(car.x + car.z)) { car.x = x0; car.z = z0; car.vx *= -.3; car.vz *= -.3; } else car.y += (g.y - car.y) * Math.min(1, 16 * dt); const a = this.ground(car.x + S * 1.2, car.z + C * 1.2, car.y + 1.4).y, b = this.ground(car.x - S * 1.2, car.z - C * 1.2, car.y + 1.4).y; if (Math.abs(a - b) < 2.4) car.pitch += (Math.atan2(b - a, 2.4) - car.pitch) * Math.min(1, 12 * dt); }

@@ -777,7 +777,7 @@ function createProps(scene, list, ground) {
   function near(at) { if (!stale && seen.distanceToSquared(at) < 200) return; seen.copy(at); stale = false; for (const items of byId.values()) { let n = 0; for (const p of items) { p.slot = close(p) ? n++ : -1; if (p.slot >= 0) write(p); } items[0].mesh.count = n; items[0].mesh.visible = n > 0; } }
   return {
     items: sets, hits: 0, onHit: null, write, near,
-    /** me: the player's car; others: anybody else's that may knock things over. */
+    /** me: the player's car; others: anybody else's that may knock things over, and with `hits` something that belongs to the player. */
     step(me, dt, others = []) {
       const all = [me, ...others].map(car => ({ car, s: Math.sin(car.yaw), c: Math.cos(car.yaw), sp: Math.hypot(car.vx, car.vz) }));
       for (const p of sets) {
@@ -788,7 +788,7 @@ function createProps(scene, list, ground) {
           if (Math.abs(f) < 1.9 + r && Math.abs(l) < .95 + r && (sp > .4 || !p.live)) {
             const side = l >= 0 ? 1 : -1, push = 2 + sp * .25;
             p.vx = car.vx * 1.05 + c * side * push; p.vz = car.vz * 1.05 - s * side * push; p.vy = Math.min(9, 1 + sp * .2);
-            if (car === me) this.hits++; if (!p.moved) { p.moved = true; this.onHit?.(p, car === me); }
+            const mine = car === me || !!car.hits; if (mine) this.hits++; if (!p.moved) { p.moved = true; this.onHit?.(p, mine); }
             p.wx = (Math.random() - .5) * sp * .7; p.wz = (Math.random() - .5) * sp * .7; p.wy = (Math.random() - .5) * 6; p.live = true;
             if (sp <= .4) { p.x += c * side * .05; p.z -= s * side * .05; }
           }

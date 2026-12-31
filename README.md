@@ -8,6 +8,29 @@ Smash things up and your debt grows; the deeper it gets, the harder the police c
 Follow the arrows on the road to pick up and drop off packages. Each delivery clears your debt.
 Get caught and the run is over, so stay out as long as you can.
 
+## Upgrades
+
+Every delivery earns an upgrade: three cards come up and you pick one. Most can be picked three times and get better each time.
+Being caught, by anybody's police, takes all of them away.
+
+| Works by itself | |
+|---|---|
+| Engine | More speed |
+| Drift boost | A long slide kicks you on when it ends |
+| Bull bar | Whoever you hit flies further, and you lose less speed |
+| Shockwave (needs Springs) | A hard landing clears a ring around you |
+| Pinball | A car you hit sets off the next one |
+| Wrecking ball | A ball on a chain swings behind you |
+| Express | Beat the clock on a delivery and pick twice |
+
+| On a number key, four at most | |
+|---|---|
+| Nitro | Hold for speed; slides, jumps and near misses fill it up |
+| Springs | Hop over traffic |
+| Glider (needs Springs) | Unfold wings and steer in the air |
+| Oil slick | Whoever drives through it spins out |
+| EMP horn | Stops the police close by; every delivery charges it |
+
 ## Everybody shares one city
 
 Open the page and you are in, with whoever else is there. It is co-op: one debt, one clock and one count of
@@ -21,6 +44,9 @@ Pull up next to one and press E to race: you are both put on a starting line, an
 |---|---|
 | WASD / arrow keys | Drive |
 | Space (hold) | Rear-view mirror |
+| 1, 2, 3 | Pick an upgrade, while the cards are up |
+| R | Deal other cards, once for each pick |
+| 1 to 4 | Use your upgrades: the first one you got that needs a key is on 1, the next on 2, and so on |
 | E, next to another player | Race |
 | Escape | Menu: volume, and the new or the old way of driving |
 
