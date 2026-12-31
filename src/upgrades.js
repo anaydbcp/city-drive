@@ -36,7 +36,7 @@ export const N = {
 export class Upgrades {
   constructor(random = Math.random) { this.random = random; this.clear(); }
   /** An arrest takes everything. */
-  clear() { this.levels = Object.fromEntries(IDS.map(id => [id, 0])); this.keys = []; this.charge = { nitro: 0, springs: 0, glider: 1, oil: 0, emp: 0 }; this.pending = 0; this.offer = null; this.rerolled = false; this.burning = this.lit = 0; this.clock = null; this.epoch = (this.epoch || 0) + 1; }
+  clear() { this.levels = Object.fromEntries(IDS.map(id => [id, 0])); this.keys = []; this.charge = { nitro: 0, springs: 0, glider: 1, oil: 0, emp: 0 }; this.pending = 0; this.offer = null; this.burning = this.lit = 0; this.clock = null; this.epoch = (this.epoch || 0) + 1; }
   has(id) { return this.levels[id]; }
   get any() { return IDS.some(id => this.levels[id]); }
   /** All levels in one short word, for the other players. */
@@ -47,21 +47,18 @@ export class Upgrades {
   // ---- picking
   /** What could be on a card right now. With all the keys taken: only what needs no new one, for the rest of the run. */
   open() { const full = this.keys.length >= KEYS; return IDS.filter(id => { const u = UPGRADES[id], n = this.levels[id]; return n < u.most && (!u.needs || this.levels[u.needs]) && !(full && u.key && !(n && GROW)); }); }
-  /** Up to three different ones; those in `not` only when there is nothing else. */
-  deal(not = []) {
-    const shuffle = l => { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(this.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; }, open = this.open();
-    return [...shuffle(open.filter(id => !not.includes(id))), ...shuffle(open.filter(id => not.includes(id)))].slice(0, CARDS);
+  /** Up to three different ones. */
+  deal() {
+    const shuffle = l => { for (let i = l.length - 1; i > 0; i--) { const j = Math.floor(this.random() * (i + 1)); [l[i], l[j]] = [l[j], l[i]]; } return l; };
+    return shuffle(this.open()).slice(0, CARDS);
   }
-  next() { this.rerolled = false; const l = this.pending > 0 ? this.deal() : []; this.offer = l.length ? l : null; if (!this.offer) this.pending = 0; }
+  next() { const l = this.pending > 0 ? this.deal() : []; this.offer = l.length ? l : null; if (!this.offer) this.pending = 0; }
   /** A parcel has been set down: one pick, or two if Express was beaten. Returns true if it was. */
   deliver() { const won = this.clock ? this.clock.left > 0 : false; this.clock = null; this.pending += won ? 2 : 1; if (this.levels.emp) this.charge.emp = 1; if (!this.offer) this.next(); return won; }
   choose(i) {
     const id = this.offer?.[i]; if (!id) return null; const first = !this.levels[id]++; if (first && UPGRADES[id].key) this.keys.push(id);
     if (id === 'oil') this.charge.oil = this.levels.oil; else if (id in this.charge) this.charge[id] = 1; this.pending--; this.next(); return id;
   }
-  /** Worth offering only if it would show something new. */
-  get canReroll() { return !!this.offer && !this.rerolled && this.open().length > this.offer.length; }
-  reroll() { if (!this.canReroll) return false; this.offer = this.deal(this.offer); this.rerolled = true; return true; }
 
   // ---- using
   /** Which upgrade the number key n (from 1) works. */

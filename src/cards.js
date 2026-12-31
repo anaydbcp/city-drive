@@ -50,10 +50,7 @@ export class Cards {
 .pips i.own{background:${OWN}}
 .pips i.new{background:#fff}
 .cap{display:flex;align-items:center;justify-content:center;min-width:1.5em;height:1.4em;box-sizing:border-box;border-radius:.34em;background:${OWN};color:#23263f}
-#deck .again{all:unset;display:flex;align-items:center;gap:.45em;padding:.3em .7em .3em .3em;font-size:.8em;background:#23263f;border-radius:.5em;color:#fff;cursor:pointer;opacity:0;transition:opacity .16s}
-#deck.in.more .again{opacity:1}
-#deck.gone .again{opacity:0}
-#deck.in .card,#deck.in.more .again{pointer-events:auto}
+#deck.in .card{pointer-events:auto}
 #keys{position:fixed;left:clamp(12px,1.8vw,32px);bottom:clamp(12px,2.2vh,26px);display:flex;gap:.32em;font-size:clamp(23px,2.6vw,42px);pointer-events:none;user-select:none;color:#fff}
 #keys>div{position:relative;box-sizing:border-box;width:2.1em;padding:.24em .24em .26em;background:#23263f;border-radius:.42em;transition:color .14s,transform .12s}
 #keys>.no{color:#8d93b8}
@@ -68,18 +65,17 @@ export class Cards {
 #keys>.clock{display:flex;align-items:center;gap:.3em;width:auto;padding:.24em .5em .24em .4em}
 #keys>.clock .icon{margin:0}
 #keys>.clock .digit{position:static;font-size:1em;color:inherit;margin:0}`; document.head.append(css);
-    this.box = el('div'); this.box.id = 'deck'; this.line = el('div'); this.again = el('button', 'again', el('span', 'cap', text('R')), text('Reroll')); this.box.append(this.line, this.again); this.keys = el('div'); this.keys.id = 'keys'; document.body.append(this.keys, this.box);
-    this.again.type = 'button'; this.again.tabIndex = -1; this.again.addEventListener('click', () => this.shuffle()); this.box.addEventListener('pointerdown', e => e.preventDefault());
+    this.box = el('div'); this.box.id = 'deck'; this.line = el('div'); this.box.append(this.line); this.keys = el('div'); this.keys.id = 'keys'; document.body.append(this.keys, this.box);
+    this.box.addEventListener('pointerdown', e => e.preventDefault());
     this.clock = el('div', 'clock', icon('express')); this.time = new Line(); this.time.el.classList.add('digit'); this.clock.append(this.time.el);
   }
   /** True if the key was for the cards: while they are up the number keys do nothing else. */
   key(e) {
-    if (!this.up.offer) return false; const n = digit(e); if (n) { if (!e.repeat) this.pick(n - 1); return true; } if (e.code === 'KeyR' && !e.metaKey && !e.ctrlKey) { if (!e.repeat) this.shuffle(); return true; } return false;
+    if (!this.up.offer) return false; const n = digit(e); if (n) { if (!e.repeat) this.pick(n - 1); return true; } return false;
   }
   /** A key pressed in the first moment was meant for something else. */
   get deaf() { return !this.open || performance.now() < Math.max(this.ready, this.busy); }
   pick(i) { if (this.deaf || !this.up.offer?.[i]) return; const card = this.line.children[i]; card.classList.add('won'); this.box.classList.add('gone'); this.busy = performance.now() + GO; this.choose(i); }
-  shuffle() { if (this.deaf || !this.up.reroll()) return; this.shown = null; }
   /** Somebody has been away: start listening afresh. */
   pause() { this.ready = performance.now() + WAIT; }
   hide() { this.shown = null; this.open = false; this.box.className = ''; }
@@ -88,7 +84,7 @@ export class Cards {
       const u = UPGRADES[id], has = this.up.has(id), pips = el('span', 'pips', ...Array.from({ length: u.most }, (_, n) => el('i', n < has ? 'own' : n === has ? 'new' : ''))), c = el('button', 'card', el('span', 'art', icon(id)), el('span', 'name', ...u.name.map(text)), el('span', 'say', ...(has && u.more || u.say).map(text)), pips, el('span', 'cap', text(String(i + 1))));
       c.type = 'button'; c.tabIndex = -1; c.setAttribute('aria-label', u.name.join(' ')); c.addEventListener('click', () => this.pick(i)); return c;
     }));
-    this.box.className = 'open' + (this.up.canReroll ? ' more' : ''); void this.box.offsetWidth; this.box.classList.add('in'); this.ready = performance.now() + WAIT; this.open = true; this.sound.deal();
+    this.box.className = 'open'; void this.box.offsetWidth; this.box.classList.add('in'); this.ready = performance.now() + WAIT; this.open = true; this.sound.deal();
   }
   /** Once a frame, in real time. hold: not now (a race, an arrest). */
   update(hold) {

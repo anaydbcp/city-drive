@@ -19,10 +19,6 @@ test('three different cards, never one that is full or not yet allowed, and neve
 test('number keys go in the order the upgrades came in, whatever that is', () => {
   for (const order of [['nitro', 'springs', 'glider', 'oil'], ['emp', 'oil', 'springs', 'nitro'], ['springs', 'glider', 'emp', 'nitro']]) { const up = new Upgrades(rng(3)); get(up, 'engine'); order.forEach((id, i) => { get(up, id); if (i % 2) get(up, id, 'bull'); assert.equal(up.on(i + 1), id); }); assert.deepEqual(up.keys, order); assert.equal(up.on(5), null); assert.ok(up.open().every(id => !UPGRADES[id].key || up.has(id))); assert.ok(up.open().some(id => UPGRADES[id].key), 'the four can still grow'); }
 });
-test('one reroll for each pick, with new cards', () => {
-  const up = new Upgrades(rng(5)); up.deliver(); const was = [...up.offer]; assert.ok(up.canReroll && up.reroll()); assert.ok(up.offer.every(id => !was.includes(id))); assert.ok(!up.reroll()); up.choose(0); up.deliver(); assert.ok(up.canReroll, 'and again for the next');
-  for (const id of IDS) up.levels[id] = UPGRADES[id].most; up.levels.bull = up.levels.ball = 1; up.next(); up.pending = 1; up.next(); assert.equal(up.offer.length, 2); assert.ok(!up.canReroll, 'nothing else to show');
-});
 test('Express: in time two picks, too late one', () => {
   const up = get(new Upgrades(rng(8)), 'express'); up.start(1000); assert.ok(Math.abs(up.clock.left - 60) < 1e-9); for (let i = 0; i < 59; i++) up.step(1); assert.ok(up.deliver()); assert.equal(up.pending, 2); up.choose(0); assert.ok(up.offer, 'the second pick'); up.choose(0); assert.equal(up.offer, null);
   up.start(1000); for (let i = 0; i < 61; i++) up.step(1); assert.ok(!up.deliver()); assert.equal(up.pending, 1); up.choose(0); assert.equal(up.offer, null); const none = new Upgrades(rng(8)); none.start(1000); assert.equal(none.clock, null); assert.ok(!none.deliver());
@@ -75,7 +71,7 @@ test('a race and an arrest are driven in an ordinary car', () => { const { car, 
 import { Traffic } from '../src/traffic.js'; const Collide = Traffic.collide;
 test('a run played until nothing is left: three cards, two, one, then none, and an arrest starts it all again', () => {
   const first = want => up => Math.max(0, up.offer.findIndex(id => want.includes(id))), pick = rng(77); for (const [seed, how] of [[1, () => 0], [2, up => up.offer.length - 1], [3, first(['oil', 'emp'])], [4, first(['springs', 'glider', 'shock'])], [5, first(['engine', 'bull'])], [6, up => Math.floor(pick() * up.offer.length)]]) {
-    const seen = []; const { up } = play(seed, how, up => { seen.push(up.offer.length); if (up.open().length <= 3) assert.ok(!up.canReroll && !up.reroll()); }); spent(up); assert.deepEqual([...new Set(seen)], [3, 2, 1]); assert.deepEqual(seen, [...seen].sort((a, b) => b - a), 'never more cards again');
+    const seen = []; const { up } = play(seed, how, up => seen.push(up.offer.length)); spent(up); assert.deepEqual([...new Set(seen)], [3, 2, 1]); assert.deepEqual(seen, [...seen].sort((a, b) => b - a), 'never more cards again');
     up.deliver(); assert.ok(!up.offer && !up.pending); up.clear(); assert.deepEqual(up.keys, []); up.deliver(); assert.equal(up.offer.length, 3);
   }
 });

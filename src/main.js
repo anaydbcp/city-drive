@@ -26,6 +26,7 @@ import { Feats } from './feats.js';
 import { Upgrades, N } from './upgrades.js';
 import { Powers } from './powers.js';
 import { Cards, digit } from './cards.js';
+import { cheats } from './cheats.js';   // cheats: for testing, to be removed
 import { Kit, BallView, Ground } from './kit.js';
 import { Sound } from './audio.js';
 import { wx, wz, cellX, cellZ, T, RISE } from './network.js';
@@ -121,7 +122,9 @@ function dress(dt, a) {
 
 // ---- everybody else: one city, one purse, one run. See net.js for who runs what
 const WORLD = import.meta.env.DEV && new URLSearchParams(location.search).get('world') || import.meta.env.VITE_WORLD || 'wss://city-drive.boatrunners-server.workers.dev/world', others = new Others(scene, city, (root, o, dt) => blaze(root, o, dt)); let crowd = [], trainT = 0, tellT = 0, settle = 0; if (WORLD !== 'off') courier.restock = 4;
-const show = () => { if (net.on) { wanted.follow(net.counters); const r = net.state.r; if (r !== runNow) { if (runNow !== null && !bust) powers.clear(); runNow = r; } } };   // a new run was begun while this game was away: nobody keeps anything
+/** Somebody else's arrest: everything goes, but a pick still to be made stays, dealt afresh. */
+const begin = () => { const n = up.pending; powers.clear(); up.pending = n; up.next(); offered = 0; };
+const show = () => { if (net.on) { wanted.follow(net.counters); const r = net.state.r; if (r !== runNow) { if (runNow !== null && !bust) begin(); runNow = r; } } };   // a new run was begun while this game was away: nobody keeps anything
 const net = new Net(WORLD === 'off' ? null : WORLD, kinds, {
   hello(m) {
     courier.world = null; wanted.rubs.clear(); if (!net.met) { net.met = true; settle = 1.5; }
@@ -131,7 +134,7 @@ const net = new Net(WORLD === 'off' ? null : WORLD, kinds, {
   gone() { courier.world = courier.alone; courier.world.offers = new Map(courier.offers.map(o => [o.id, [courier.places.indexOf(o.from), courier.places.indexOf(o.to)]])); courier.world.next = Math.max(1, ...courier.offers.map(o => o.id + 1)); wanted.shared = false; wanted.still = 0; },
   state: show, stock: (add, del) => courier.stock(add, del),
   refused() { if (courier.job) { up.stop(); courier.reset(); courierView.clear(); } },   // somebody else got there first
-  bust(last) { wanted.own = 0; if (bust) return; powers.clear(); bust = { t: .8, mine: false, from: last.money, time: last.time, parcels: last.parcels, total: last.total, done: true }; },
+  bust(last) { wanted.own = 0; if (bust) return; begin(); bust = { t: .8, mine: false, from: last.money, time: last.time, parcels: last.parcels, total: last.total, done: true }; },
   trains: m => trains.hear(m.l, Math.max(0, Math.min(8, (net.now() + net.skew - m.now) / 1000))),
   parked(by, q) {   // somebody has shoved a parked car
     const c = parked[q.id], asleep = !!(q.flags & 4096); if (!c || c.state !== 'parked' || !c.by && c.moved && !c.gone && (!c.asleep || asleep && net.id < by)) return;
@@ -209,6 +212,7 @@ function arrest(dt) {
 const KEYS = { KeyW: 'up', ArrowUp: 'up', KeyS: 'down', ArrowDown: 'down', KeyA: 'left', ArrowLeft: 'left', KeyD: 'right', ArrowRight: 'right', Space: 'mirror' };
 let lastKey = performance.now(); const held = new Set(), on = d => !(bust?.mine && bust.t < 4.6) && [...held].some(k => KEYS[k] === d);   // no driving while under arrest
 const drive = old => { car.setMode(old); traffic.chase = PURSUIT[old ? 'old' : 'new']; }, menu = new Menu(old => { if (!race.on) drive(old); }, (v, byHand) => { sound.volume(v); if (byHand) { sound.start(); sound.tick(.4, true); } });   // a change during a race counts from the end of it
+cheats(menu, up, sound);   // cheats: for testing, to be removed
 addEventListener('keydown', e => { lastKey = performance.now(); if (menu.key(e)) return; const n = digit(e); if (menu.open ? n : !bust && !race.on && cards.key(e)) return; if (n) { if (!e.repeat && !bust && !race.on) powers.press(n); return; } if (e.code === 'KeyR' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey && !menu.open && !bust && !race.on && crowd.length) { join.id = other().id; join.t = 3; } if (e.code === 'KeyE' && !e.repeat && !e.metaKey && !e.ctrlKey && !e.altKey) race.ask(car); if (KEYS[e.code] && !e.metaKey && !e.ctrlKey && !e.altKey) { held.add(e.code); e.preventDefault(); sound.start(); } });
 addEventListener('keyup', e => { held.delete(e.code); if (digit(e)) powers.release(digit(e)); if (e.key === 'Meta') held.clear(); });
 addEventListener('blur', () => { held.clear(); up.douse(); });
@@ -303,7 +307,7 @@ function simulate() {
   px = car.x; py = car.y; pz = car.z; pyaw = car.yaw; sim += STEP; wanted.tick(STEP, Math.abs(car.speed) > 1); eye.x = car.x; eye.y = car.y; eye.z = car.z; eye.yaw = cam.yaw;
   const before = car.impact, bx = car.vx, bz = car.vz, knocked = props.hits || 0;
   car.step(STEP, bust?.mine && bust.t < 4.6 ? -(car.speed > .5) : on('up') - on('down'), on('left') - on('right'));   // under arrest the car pulls up by itself
-  powers.step(STEP, !!(race.on || bust)); if (up.offer) offered += STEP; services.shield = wanted.shield = powers.shield || !!up.offer && offered < 8;
+  powers.step(STEP, !!(race.on || bust)); if (up.offer) offered += STEP; services.shield = powers.shield || !!up.offer; wanted.shield = powers.shield || !!up.offer && offered < 8;   // nobody is arrested while the cards are up, so they stay until one is chosen; hits are free only at first
   if (race.held) line(race.on.pose); if (powers.ball.level) { knockers.length = 0; for (const o of crowd) knockers.push(o); knockers.push(powers.ball); props.step(car, STEP, knockers); } else props.step(car, STEP, crowd); meetOthers();
   if ((props.hits || 0) > knocked) { sound.knock(car.x, car.z, eye, Math.abs(car.speed)); shake.add(.05); }
   if (car.impact > before + 2.2) { wanted.building(car.impact); const p = car.impact, dx = bx - car.vx, dz = bz - car.vz, d = Math.hypot(dx, dz) || 1; impact(car.x + dx / d * 1.3, car.y + .7, car.z + dz / d * 1.3, car.vx, car.vz, p, false); }
