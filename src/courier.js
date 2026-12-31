@@ -70,7 +70,7 @@ export class Courier {
   guide(me, dt) {
     const T = this.trail; let lost = !T; if (T) {
       let k = T.at, kd = 1e9; for (let i = Math.max(0, T.at - 3); i < Math.min(T.pts.length, T.at + 14); i++) { const p = T.pts[i], d = (p.x - me.x) ** 2 + (p.z - me.z) ** 2 + (Math.abs(p.y - me.y) > 4 ? 1e4 : 0); if (d < kd) { kd = d; k = i; } }
-      T.at = k; const p = T.pts[k], v = Math.hypot(me.vx, me.vz); this.off = kd > 81 || v > 3 && (me.vx * p.ux + me.vz * p.uz) / v < -.3 ? this.off + dt : 0; lost = this.off > .4;
+      T.at = k; if (T.jump && me.airborne && k >= T.jump.at - 3) { this.off = 0; return; }   // on the way over: nothing to look up const p = T.pts[k], v = Math.hypot(me.vx, me.vz); this.off = kd > 81 || v > 3 && (me.vx * p.ux + me.vz * p.uz) / v < -.3 ? this.off + dt : 0; lost = this.off > .4;
     }
     if (this.course) { if (this.target !== this.course[0]) { lost ||= !T || T.via !== this.target; this.target = this.course[0]; } }   // course: the places still to pass, the finish last
     else if (!this.job && this.offers.length) {   // the nearest parcel, without changing its mind at every corner

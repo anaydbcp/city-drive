@@ -91,6 +91,16 @@ export class Sound {
   clank(k) { if (!this.ready('clank', .07)) return; for (const f of [311, 523, 987]) this.tone(this.bus, 'triangle', f, f * .97, .12 * k, .4); this.tone(this.bus, 'sine', 95, 40, .5 * k, .2); }
   splat() { if (!this.ready('splat', .1)) return; this.tone(this.bus, 'sine', 320, 70, .35, .16); this.burst(this.bus, 'lowpass', 1100, 1.4, .4, .22, .25); }
   zap() { if (!this.ready('zap', .2)) return; for (const m of [1, 1.26, 1.5]) this.tone(this.bus, 'sawtooth', 294 * m, 288 * m, .1, .55); for (let i = 0; i < 6; i++) this.tone(this.bus, 'square', 1800 + Math.random() * 1800, 300, .04, .07, .12 + i * .07); this.tone(this.bus, 'sine', 1200, 60, .3, .7, .05); }
+  jets() { if (!this.ready('jets', .15)) return; this.burst(this.bus, 'bandpass', 2200, .7, .5, .26, .4); this.tone(this.bus, 'sine', 240, 90, .25, .2); }
+  whip() { if (!this.ready('whip', .2)) return; this.burst(this.bus, 'bandpass', 900, 1.6, .5, .42, 2.4); this.tone(this.bus, 'sawtooth', 700, 520, .05, .34); }
+  rewound() { if (!this.ready('rewound', .3)) return; for (let i = 0; i < 9; i++) this.tone(this.bus, 'square', 900 - i * 70, 1200 - i * 60, .04, .06, i * .06); this.burst(this.bus, 'bandpass', 600, 1.5, .4, .6, 5); }
+  portal(through) { if (!this.ready('portal', .15)) return; for (const [f, at] of through ? [[220, 0], [440, .05], [880, .1]] : [[440, 0], [660, .1]]) this.tone(this.bus, 'sine', f, f * 1.6, .2, .36, at); this.burst(this.bus, 'bandpass', through ? 500 : 900, 2, .4, .4, through ? 5 : 2); }
+  lay() { if (!this.ready('lay', .1)) return; this.tone(this.bus, 'square', 220, 90, .12, .07); this.tone(this.bus, 'square', 1500, 1500, .06, .05, .16); this.tone(this.bus, 'square', 1500, 1500, .06, .05, .28); }
+  bang(k) { if (k < .03 || !this.ready('bang', .06)) return; this.tone(this.bus, 'sine', 120, 26, .9 * k, .6); this.burst(this.bus, 'lowpass', 1800, .6, .8 * k, .55, .12); this.burst(this.bus, 'highpass', 3000, .7, .2 * k, .2, .5); }
+  arc() { if (!this.ready('arc', .07)) return; for (let i = 0; i < 4; i++) this.tone(this.bus, 'sawtooth', 900 + Math.random() * 1600, 200, .06, .06, i * .035); this.burst(this.bus, 'highpass', 4200, .8, .22, .16, .5); }
+  pop() { if (!this.ready('pop', .08)) return; this.tone(this.bus, 'sine', 420, 130, .3, .09); this.burst(this.bus, 'bandpass', 1500, 1, .2, .06); }
+  bonk() { if (!this.ready('bonk', .06)) return; this.tone(this.bus, 'triangle', 330, 210, .3, .1); this.tone(this.bus, 'sine', 660, 420, .1, .07); }
+  smokes() { if (!this.ready('smokes', .3)) return; this.burst(this.bus, 'lowpass', 1400, .5, .55, 1.4, .4); this.tone(this.bus, 'sine', 170, 60, .3, .2); }
   /** Into the sea. */
   splash() { if (!this.ready('splash', .5)) return; this.burst(this.bus, 'lowpass', 1500, .6, .7, .9, .25); this.burst(this.bus, 'highpass', 2200, .5, .22, 1.3, .6); }
   /** The hollow whoomp of a hit hard enough to slow time. */

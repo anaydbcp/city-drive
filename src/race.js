@@ -6,7 +6,7 @@ import { pointOn, LANE } from './traffic.js';
 
 const REACH = 12, KEEP = 15, SHORT = 1400, LONG = 1850, LEAD = 4.4, REST = 4, WHOLE = Number.isInteger;
 export class Race {
-  /** hooks: say(message), clock() -> seconds shared by everybody or null, id() -> this player, busy() -> no time for a race, mode() -> true for the old way of driving, begin(pose, old), end(result) */
+  /** hooks: say(message), clock() -> seconds shared by everybody or null, id() -> this player, busy() -> no time for a race, mode() -> true for the old way of driving, begin(pose, old), half() -> the halfway point has been passed, end(result) */
   constructor(courier, hooks, random = Math.random) { Object.assign(this, { courier, hooks, random, on: null, asked: null, offer: null, cool: 0 }); }
   /** Not to be challenged right now. */
   get taken() { return !!(this.on || this.asked || this.cool > 0 || this.hooks.busy()); }
@@ -72,7 +72,7 @@ export class Race {
     const R = this.on; if (!R) {
       const d = o => o.taken || Math.abs(o.y - me.y) > 3 ? 1e9 : Math.hypot(o.x - me.x, o.z - me.z); let best = null, bd = REACH; if (!this.taken) for (const o of players.values()) { const k = d(o) - (o.id === this.offer ? KEEP - REACH : 0); if (k < bd) { bd = k; best = o.id; } } this.offer = best; return;
     }
-    const way = this.courier.course; if (way.length > 1 && now >= R.at && Courier.inside(way[0], me)) this.courier.course = way.slice(1);   // halfway: nobody can cut the corner
+    const way = this.courier.course; if (way.length > 1 && now >= R.at && Courier.inside(way[0], me)) { this.courier.course = way.slice(1); this.hooks.half?.(); }   // halfway: nobody can cut the corner
     if (R.mine === null && now >= R.at && this.courier.course.length === 1 && Courier.inside(R.site, me)) { R.mine = now; this.hooks.say({ to: R.rival, s: 'done', at: now }); }
     else if (R.mine !== null && (R.wait += dt) > 1.5) return this.end('win');   // no word from the other side
     R.missing = players.has(R.rival) ? 0 : R.missing + dt; if (R.missing > 2) return this.end(now < R.at ? null : 'win'); if (now > R.at + 300) this.end(null);

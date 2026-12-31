@@ -8,12 +8,12 @@ export function give(up, id) {
   const u = UPGRADES[id], drop = id => { up.levels[id] = 0; up.keys = up.keys.filter(k => k !== id); };
   if (up.levels[id] >= u.most) drop(id); else {
     if (!up.levels[id]++ && u.key) { if (up.keys.length >= KEYS) drop(up.keys[0]); up.keys.push(id); }
-    if (id === 'oil') up.charge.oil = up.levels.oil; else if (id in up.charge) up.charge[id] = 1;
+    if (id in up.charge) up.charge[id] = up.stock(id);
   }
   if (up.offer) up.next();   // cards already on the table may no longer fit
 }
 
-export function cheats(menu, up, sound) {
+export function cheats(menu, up, sound, powers) {
   const css = document.createElement('style'); css.textContent = `
 #cheats{display:grid;grid-template-columns:repeat(${Math.max(6, Math.ceil(IDS.length / 3))},1fr);gap:.24em;font-size:.86em}
 #cheats>div{padding:.34em .4em .26em;background:#14172b;border-radius:.36em;color:#8d93b8;cursor:pointer}
@@ -33,7 +33,8 @@ export function cheats(menu, up, sound) {
   const cells = IDS.map(id => { const c = document.createElement('div'), bar = document.createElement('span'), pips = Array.from({ length: UPGRADES[id].most }, () => document.createElement('i')); bar.append(...pips); c.append(icon(id), bar); c.setAttribute('role', 'button'); c.setAttribute('aria-label', UPGRADES[id].name.join(' ')); c.addEventListener('pointerenter', () => label.set(UPGRADES[id].name.join(' '))); c.addEventListener('click', () => { give(up, id); sound.start(); sound.chosen(); show(); }); return [id, c, pips]; });
   grid.addEventListener('pointerleave', () => label.set('Cheats'));
   // No waiting: everything that runs down is full again a moment later
-  let endless = false; const step = up.step; up.step = function (...a) { step.apply(this, a); if (endless) for (const id in this.charge) this.charge[id] = id === 'oil' ? this.levels.oil : 1; };
+  let endless = false; const step = up.step; up.step = function (...a) { step.apply(this, a); if (endless) for (const id in this.charge) this.charge[id] = this.stock(id);
+    if (endless) { powers.twice = false; powers.gun.wait = Math.min(powers.gun.wait, .1); } };   // and any number of jumps in the air; the turret keeps to ten balls a second
   button('Infinite', b => { endless = !endless; b.className = endless ? 'on' : ''; b.setAttribute('aria-pressed', endless); }); button('Clear all', () => { for (const id of IDS) up.levels[id] = 0; up.keys = []; if (up.offer) up.next(); show(); });
   grid.append(...cells.map(c => c[1])); menu.box.firstChild.append(grid, label.el, row); const open = menu.show; menu.show = function (v) { show(); open.call(this, v); };
 }

@@ -165,7 +165,7 @@ export class Services {
     const d = Math.min(...h.cars.map(c => near(c, p))), close = Math.min(1e9, ...h.cars.filter(c => Math.abs(c.y - p.y) < 4).map(c => near(c, p))), v = Math.hypot(p.vx, p.vz);
     if (h.tick <= 0) { h.tick = .4; h.lane = this.tr.laneAt(p.x, p.y, p.z, 40, v > 2 ? Math.atan2(p.vx, p.vz) : p.yaw) || h.lane; h.beside = this.tr.laneAt(p.x, p.y, p.z, 14, (v > 2 ? Math.atan2(p.vx, p.vz) : p.yaw) + Math.PI); }
     const tier = h.tier = this.tier(), team = h.cars.filter(c => !c.post), want = Math.max(1, TEAM[tier] - Math.round(this.tr.guests.filter(g => g.hunting && !g.post && near(g, p) < 140).length * .6));   // officers after somebody else close by count as well
-    if ((h.eyes = (h.eyes || 0) - dt) <= 0) { h.eyes = .4; const seen = v < 5 || h.cars.some(c => Math.abs(c.y - p.y) < 9 && near(c, p) < (c.post ? 40 : 85) && (near(c, p) < 35 || this.sight(c, p))); h.unseen = seen ? 0 : (h.unseen || 0) + (h.near ? .4 : 0); }   // break away and stay out of everybody's sight and they lose track
+    if ((h.eyes = (h.eyes || 0) - dt) <= 0) { h.eyes = .4; const seen = !(this.smoke > 0) && (v < 5 || h.cars.some(c => Math.abs(c.y - p.y) < 9 && near(c, p) < (c.post ? 40 : 85) && (near(c, p) < 35 || this.sight(c, p)))); h.unseen = seen ? 0 : (h.unseen || 0) + (this.smoke > 0 ? 1.8 : h.near ? .4 : 0); }   // break away and stay out of everybody's sight and they lose track
     if (d < 110 || h.near) h.ran = (h.ran || 0) + dt; const fit = h.fit = v < 8 ? Math.max(.5, this.fresh()) : this.fresh();   // a car that has stopped is caught however long it took
     if (team.length < want && fit > .15 && !(h.unseen > 5) && h.t > (h.more ?? FIRST[tier])) {   // the bigger the bill, the more of them
       h.more = h.t + EVERY[tier]; let c = tier > 2 && v > 14 && team.length % 2 ? this.muster('lead') : null, bd = 150; if (!c) for (const q of this.tr.cars) if (this.officer(q)) { const n = near(q, p) + Math.abs(q.y - p.y) * 7; if (n < bd) { bd = n; c = q; } }
@@ -408,7 +408,8 @@ export class Services {
     const p = this.player, s = this.sites.filter(s => { const d = Math.hypot((s.x0 + s.x1) / 2 - p.x, (s.z0 + s.z1) / 2 - p.z); return d > 45 && d < 150 && s.y1 - s.y0 < 32; }); return s.length && !this.incidents.some(i => i.kind === 'fire') ? !!this.blaze(this.pick(s)) : false;
   }
   step(dt, player) {
-    this.t += dt; this.player = player; this.chores(dt); for (const i of [...this.incidents]) this.tend(i, dt); this.haul(dt); this.chasePlayer(dt);
+    this.t += dt; if (this.smoke > 0 && player) { this.smoke -= dt; const { x, y, z, vx, vz, yaw } = player; player = this.ghost ??= { x, y, z, vx, vz, yaw }; } else this.ghost = null;   // in a cloud of smoke they only know where the player was last seen
+    this.player = player; this.chores(dt); for (const i of [...this.incidents]) this.tend(i, dt); this.haul(dt); this.chasePlayer(dt);
     for (const c of this.dashes || []) if (c.job?.kind === 'dash' && ((c.job.t += dt) > 45 || c.parked || !c.dest && c.state === 'drive')) this.stand(c); this.dashes = (this.dashes || []).filter(c => c.job?.kind === 'dash');
     if (this.wild && player && (this.next -= dt) <= 0) this.next = this.surprise() ? 13 + this.random() * 13 : 2.5;
   }

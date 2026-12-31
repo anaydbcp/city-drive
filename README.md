@@ -22,14 +22,34 @@ Being caught takes all of them away. Somebody else being caught does not.
 | Pinball | A car you hit sets off the next one |
 | Wrecking ball | A ball on a chain swings behind you |
 | Express | Beat the clock on a delivery and pick twice |
+| Afterburner (needs Nitro) | The faster you go, the longer nitro lasts |
+| Perfect launch | Hit the gas just as you land for a kick |
+| Downhill demon | Slopes give more speed |
+| Double jump (needs Springs) | Hop once more in the air, on the same key |
+| Saw wheels | Spikes shove cars beside you |
+| Lightning | Every hit jumps to cars close by |
+| Second ball (needs Wrecking ball) | One more on its own chain |
+| Hammer spin (needs Wrecking ball) | Slide and the ball circles you |
+| Volatile | Wrecks blow up and set off others |
+| Snowball | Hits in a row get stronger |
+| Turret | Fires tennis balls at the cars ahead |
+| Shortcut (needs Springs) | The arrows lead over jumps you can make with what you have; hop on the green pad |
 
 | On a number key, four at most | |
 |---|---|
 | Nitro | Hold for speed; slides, jumps and near misses fill it up |
 | Springs | Hop over traffic |
-| Glider (needs Springs) | Unfold wings and fly: down (or S) climbs, up (or W) dives |
+| Glider (needs Springs) | Unfold wings and steer in the air |
 | Oil slick | Whoever drives through it spins out |
 | EMP horn | Stops the police close by; every delivery charges it |
+| Sideways jets | Dash to the clearer side |
+| Handbrake flip | Turn round without losing speed |
+| Rewind | Go back three seconds, but never past a parcel |
+| Portals | Set two, then drive into one and out of the other |
+| Mines | Launch whoever follows you |
+| Smoke screen | The police lose sight of you |
+
+Upgrades work in a race too. Portals are taken down at the start and at the halfway point.
 
 ## Everybody shares one city
 

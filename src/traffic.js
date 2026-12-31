@@ -126,7 +126,7 @@ export const vehicle = o => Object.assign({
   nerve: 1, head: .95, react: 0, pull: ACCEL, patience: 12, lag: 0, letT: 0, boxed: false, long: 0, turnT: 0, apart: 0, loose: 0, ax: 0, az: 0, stall: 0, warnT: 0, warn: false, owed: 0, meet: null, meetT: 0, dodge: null, dodged: 0,
   siren: false, beacon: false, hazard: false, flee: false, wreck: false, steam: false, burn: 0, pace: undefined, cool: 20, job: null, chore: null, keep: false, tail: 0, tow: null, ice: undefined, spray: null, tickT: 0,
   still: 0, age: 0, vy: 0, lost: false, air: null, from: null, blend: 0, arc: null, hunting: false, homing: false, beaten: false, chasing: null, post: null, tactic: null, way: null, aim: null, stun: 0, shaken: 0, bend: 0, look: 0, reverse: 0, jam: 0, run: 0, swing: 0, hurt: 0, flung: 0, byPlayer: undefined, moved: false, asleep: false, gone: false,
-  out: 0, dead: 0, slick: 0, oiled: 0, brushed: 0, shoved: 0, pinned: 0, links: 0,   // what the player's upgrades have done to it (powers.js)
+  out: 0, dead: 0, slick: 0, oiled: 0, brushed: 0, shoved: 0, pinned: 0, links: 0, sawn: 0, tagged: 0, fused: false, blown: false,   // what the player's upgrades have done to it (powers.js)
 }, o);
 export class Traffic {
   /** models: [{ half: length / 2, wide: width / 2, mass }]; ground(x, z, yMax) -> {y}; solid: collision world */
