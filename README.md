@@ -11,7 +11,7 @@ Get caught and the run is over, so stay out as long as you can.
 ## Upgrades
 
 Every delivery earns an upgrade: three cards come up and you pick one. Most can be picked three times and get better each time.
-Being caught, by anybody's police, takes all of them away.
+Being caught takes all of them away. Somebody else being caught does not.
 
 | Works by itself | |
 |---|---|
@@ -34,7 +34,7 @@ Being caught, by anybody's police, takes all of them away.
 ## Everybody shares one city
 
 Open the page and you are in, with whoever else is there. It is co-op: one debt, one clock and one count of
-packages for all players. Anybody's delivery clears the debt; anybody's arrest ends the run for everyone.
+packages for all players. Anybody's delivery clears the debt; anybody's arrest ends the run for everyone, but only the player who was caught loses their upgrades.
 Packages wait all over the city, and each goes to whoever gets there first.
 
 All players drive the same magenta car, a colour nothing else in the city wears.
