@@ -35,3 +35,9 @@ test('the open roads can be driven: no kinks, no cliffs, bends wide enough to ta
   }
   assert.ok(km > 4, km + ' km');
 });
+test('no terrace corner stands in a roundabout, and no floor with railings lies across a raised bend', () => {
+  for (const p of net.pieces) for (const c of p.cells) {
+    const [x, z] = unkey(c); if (p.name === 'road-roundabout') assert.equal(net.topAt(x, z), 0, `terrace over the circle at ${x},${z}`);
+    if (p.name === 'road-curve' && net.topAt(x, z) < p.layer) assert.equal(net.floorAt(p.layer, x, z), false, `floor across the bend at ${p.layer}:${x},${z}`);
+  }
+});

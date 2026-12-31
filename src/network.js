@@ -201,7 +201,7 @@ export function buildNetwork() {
     for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
       const k = key(x + a, z + b), c = conn[0].get(k) || 0;
       if (a && b ? c : a || b ? !isStraight(c) : c !== 15) throw new Error('roundabout does not fit ' + [x, z] + ' at ' + [x + a, z + b]);
-      cells.push(k);
+      cells.push(k); top.delete(k);   // a terrace stops short of the circle: its corner would stand in the road
     }
     put('road-roundabout', 0, x, z, 0, cells, { ports: [0, 1, 2, 3].map(d => ({ l: 0, x: x + DX[d], z: z + DZ[d], d })) });
   }
@@ -246,7 +246,8 @@ export function buildNetwork() {
   const floorAt = (l, x, z) => {
     const t = topAt(x, z), p = roadAt(l, x, z);
     if (p && p.ramp) return p.layer === l;
-    return t === l || decks[l].has(key(x, z)) || (t > l && !!p) || (!!p && p.name !== 'road-curve');
+    const bend = p?.name === 'road-curve';   // only part of its tiles is road, with railings of its own
+    return t === l || (decks[l].has(key(x, z)) && !bend) || (t > l && !!p) || (!!p && !bend);
   };
   return { flows, flowPieces: flows.flatMap((f, i) => flowPieces(f, 1e5 + i * 1e3)), decks, conn, pieces, covered, ramps, spirals, top, topAt, roadAt, solidAt, floorAt, inSpiral };
 }
