@@ -15,6 +15,7 @@ const LIFT = .14;                             // how much weight moves between t
 const PULL = 13, POWER = 290, DRAG = .0012, ROLL = 1, ENGINE = 1.4;
 const BRAKES = 25, FRONT = .62, STOP = 1.3;             // full braking, and the front axle's part of it
 const HOP = 21, LEAP = 24;                               // gravity while the car is off a crest: a little light, so it is felt
+const CEILING = 130;                          // as high as wings go
 const LOCK = .46, HOLD = .3, GEARS = [0, 9, 17, 26, 36, 99];
 const ramp = (v, lo, hi) => { const t = clamp((v - lo) / (hi - lo), 0, 1); return t * t * (3 - 2 * t); };
 /** Share of a tyre's grip at a slip angle: climbs to 1 at PEAK, then eases off to about .85 when it slides. */
@@ -145,10 +146,15 @@ export class CarPhysics {
 
   /** Off the ground by itself, whatever is underneath. */
   leap(v) { this.vy = v + clamp(this.climb, 0, 16); this.airborne = this.hop = this.sprung = true; this.y = Math.max(this.y, this.ground(this.x, this.z, this.y + REACH).y) + .1; this.climb = 0; }   // a road going up gives its own speed as well
-  /** On wings: the car goes where its nose points, sinks slowly and hardly loses any speed. */
+  /** On wings, flown with a stick: forward puts the nose down, back pulls it up. The car leans into a turn and the lean is what turns it, tighter when it is slow. Diving gathers speed, climbing costs some. */
   soar(dt, throttle, steerInput, f, v) {
-    if (this.old) this.steer += (steerInput - this.steer) * (1 - Math.exp(-(steerInput ? 7 : 11) * dt)); else this.controls(dt, throttle, steerInput, f, v);
-    const a = this.steer * (.75 + .25 * this.wings) * dt, q = Math.cos(a), r = Math.sin(a), vx = this.vx; this.vx = vx * q + this.vz * r; this.vz = this.vz * q - vx * r; this.yaw += a; this.yawRate = a / dt; this.push *= Math.exp(-6 * dt); this.drift = 0;
+    const n = this.wings, ease = (from, to, rate) => from + (to - from) * (1 - Math.exp(-rate * dt)); this.flew = true;
+    if (this.old) { this.steer = ease(this.steer, steerInput, steerInput ? 7 : 11); this.braking = false; } else this.controls(dt, 1, steerInput, Math.max(f, 0), v);
+    this.pitch = ease(this.pitch, throttle > 0 ? .6 : throttle < 0 ? -.3 - .07 * n : .1 - .02 * n, 2.6); this.roll = ease(this.roll, -.85 * this.steer, 4.5);
+    this.yawRate = ease(this.yawRate, -Math.tan(this.roll) * (.8 + .15 * n) * clamp(40 / Math.max(v, 1), .65, 1.35), 9); const a = this.yawRate * dt; this.yaw += a;
+    const s = Math.sin(this.yaw), c = Math.cos(this.yaw), was = this.vx * c - this.vz * s, side = was * Math.exp(-3.5 * dt), way = this.vx * s + this.vz * c, on = (way < 0 ? -1 : 1) * Math.sqrt(way * way + was * was - side * side), want = Math.min(FASTEST, (this.top + 4 + 2 * n) * (1 + (this.pitch > 0 ? .4 : .45) * this.pitch));   // it follows its nose a moment later
+    const go = on + clamp((want - on) * 1.2, -4, 13) * dt; this.vx = s * go + c * side; this.vz = c * go - s * side;
+    this.lift = Math.min(-Math.sin(this.pitch) * Math.max(go, 0) - Math.max(0, 14 - go) * .5, (CEILING - this.y) * .6); this.push *= Math.exp(-6 * dt); this.drift = 0;
   }
 
   step(dt, throttle, steerInput) {
@@ -166,7 +172,8 @@ export class CarPhysics {
     this.slip = l;
     const s2 = Math.sin(this.yaw), c2 = Math.cos(this.yaw), free = this.airborne && (!this.old || soaring), wxv = free ? this.vx : (this.old ? s * f + c * l : s2 * f + c2 * l), wzv = free ? this.vz : (this.old ? c * f - s * l : c2 * f - s2 * l);
     this.vx = wxv; this.vz = wzv;
-    if (this.thrust > 0) { const v = this.vx * s2 + this.vz * c2, a = this.thrust * clamp((Math.min(FASTEST, this.most) - v) / 4, 0, 1) * (this.airborne ? .6 : 1) * dt; this.vx += s2 * a; this.vz += c2 * a; }
+    // In the air a push has nothing to fight, and out of a standing jump it has to be felt at once
+    if (this.thrust > 0) { const v = this.vx * s2 + this.vz * c2, a = this.thrust * clamp((Math.min(FASTEST, this.most) - v) / 4, 0, 1) * (this.airborne ? 1 + 1.6 * clamp(1 - v / 25, 0, 1) : 1) * dt; this.vx += s2 * a; this.vz += c2 * a; }
     this.x += this.vx * dt; this.z += this.vz * dt;
 
     this.impact *= Math.exp(-6 * dt); this.rub = Math.max(0, (this.rub || 0) - dt);
@@ -207,7 +214,7 @@ export class CarPhysics {
     if (crest) { this.hop = true; this.vy = clamp(this.climb, -14, 7); this.airborne = true; }
     if (this.y - h > 1.0 || (this.airborne && this.y + this.vy * dt > h)) {
       if (!this.airborne) this.hop = false;
-      this.airborne = true; this.vy -= (this.sprung ? LEAP : this.hop && this.y - h < 3 ? HOP : 34) * dt; if (soaring) { const sink = -(8.5 - 2 * this.wings); if (this.vy < sink) this.vy += (sink - this.vy) * (1 - Math.exp(-7 * dt)); } this.y += this.vy * dt; if (this.hop) this.pitch += (clamp(Math.atan2(-this.vy, Math.max(12, Math.hypot(this.vx, this.vz))), -.3, .4) - this.pitch) * (1 - Math.exp(-3 * dt));
+      this.airborne = true; if (soaring) this.vy += (this.lift - this.vy) * (1 - Math.exp(-4.5 * dt)); else { this.vy -= (this.sprung ? LEAP : this.hop && this.y - h < 3 ? HOP : 34) * dt; if (this.flew) this.roll *= Math.exp(-3 * dt); } this.y += this.vy * dt; if (this.hop && !soaring) this.pitch += (clamp(Math.atan2(-this.vy, Math.max(12, Math.hypot(this.vx, this.vz))), -.3, .4) - this.pitch) * (1 - Math.exp(-3 * dt));
       if (this.y <= h) { this.touch = -this.vy; this.landing = Math.max(this.landing, -this.vy); this.y = h; this.airborne = this.sprung = false; this.vy = 0; this.rest = .3; this.climb = 0; }
     } else {
       if (this.airborne) this.touch = -this.vy;

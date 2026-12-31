@@ -27,7 +27,7 @@ Being caught takes all of them away. Somebody else being caught does not.
 |---|---|
 | Nitro | Hold for speed; slides, jumps and near misses fill it up |
 | Springs | Hop over traffic |
-| Glider (needs Springs) | Unfold wings and steer in the air |
+| Glider (needs Springs) | Unfold wings and fly: down (or S) climbs, up (or W) dives |
 | Oil slick | Whoever drives through it spins out |
 | EMP horn | Stops the police close by; every delivery charges it |
 

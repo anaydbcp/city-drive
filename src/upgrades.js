@@ -7,7 +7,7 @@ export const UPGRADES = {
   nitro: { name: ['Nitro'], say: ['A burst of', 'speed'], more: ['Burns', 'longer'], most: 3, key: true, kind: 'drive' },
   drift: { name: ['Drift', 'boost'], say: ['Slides kick', 'you on'], more: ['A bigger', 'kick'], most: 3, kind: 'drive' },
   springs: { name: ['Springs'], say: ['Hop over', 'traffic'], more: ['Hop higher'], most: 3, key: true, kind: 'drive' },
-  glider: { name: ['Glider'], say: ['Steer in', 'the air'], more: ['Glide', 'further'], most: 3, key: true, needs: 'springs', kind: 'drive' },
+  glider: { name: ['Glider'], say: ['Down climbs', 'up dives'], more: ['Fly faster', 'and tighter'], most: 3, key: true, needs: 'springs', kind: 'drive' },
   bull: { name: ['Bull bar'], say: ['Hits send', 'cars flying'], more: ['Hit harder'], most: 3, kind: 'smash' },
   shock: { name: ['Shock', 'wave'], say: ['Land and', 'clear a ring'], more: ['A wider', 'ring'], most: 3, needs: 'springs', kind: 'smash' },
   pinball: { name: ['Pinball'], say: ['Hits set off', 'more hits'], more: ['Longer', 'chains'], most: 3, kind: 'smash' },
